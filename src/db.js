@@ -1,0 +1,148 @@
+'use strict';
+const path = require('path');
+const fs = require('fs');
+const Database = require('better-sqlite3');
+
+const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, '..', 'data');
+fs.mkdirSync(DATA_DIR, { recursive: true });
+
+const db = new Database(path.join(DATA_DIR, 'app.db'));
+db.pragma('journal_mode = WAL');
+db.pragma('foreign_keys = ON');
+db.pragma('busy_timeout = 5000');
+
+db.exec(`
+CREATE TABLE IF NOT EXISTS users (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  mobile TEXT,
+  password_hash TEXT NOT NULL,
+  role TEXT NOT NULL CHECK (role IN ('super_admin','admin','team')),
+  target INTEGER DEFAULT 0,
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  token TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  last_seen TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- A "booth" is either a physical polling booth or an e-voting city group.
+CREATE TABLE IF NOT EXISTS booths (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  code TEXT,
+  address TEXT,
+  city TEXT,
+  region TEXT NOT NULL DEFAULT 'Delhi' CHECK (region IN ('Delhi','Outside Delhi')),
+  kind TEXT NOT NULL DEFAULT 'booth' CHECK (kind IN ('booth','evoting'))
+);
+
+CREATE TABLE IF NOT EXISTS booth_assignments (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  booth_id INTEGER NOT NULL REFERENCES booths(id) ON DELETE CASCADE,
+  PRIMARY KEY (user_id, booth_id)
+);
+
+CREATE TABLE IF NOT EXISTS members (
+  id INTEGER PRIMARY KEY,
+  membership_no TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  name TEXT NOT NULL,
+  email TEXT,
+  mobile TEXT,
+  city TEXT,
+  state TEXT,
+  pincode TEXT,
+  booth_id INTEGER REFERENCES booths(id) ON DELETE SET NULL,
+  photo_url TEXT,
+  support_status TEXT NOT NULL DEFAULT 'Unknown'
+    CHECK (support_status IN ('Committed','Leaning','Unknown','Not with us')),
+  vote_status TEXT NOT NULL DEFAULT 'Not voted' CHECK (vote_status IN ('Not voted','Voted')),
+  voted_mode TEXT CHECK (voted_mode IN ('registered','other','evoting')),
+  voted_booth_id INTEGER REFERENCES booths(id) ON DELETE SET NULL,
+  preference INTEGER CHECK (preference BETWEEN 0 AND 5), -- 0 = not disclosed
+  confirmed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  confirmed_at TEXT,
+  opted_out INTEGER NOT NULL DEFAULT 0,
+  notes TEXT,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_members_booth ON members(booth_id);
+CREATE INDEX IF NOT EXISTS idx_members_status ON members(support_status, vote_status);
+
+CREATE TABLE IF NOT EXISTS member_references (
+  member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  relation TEXT,
+  PRIMARY KEY (member_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_refs_user ON member_references(user_id);
+
+CREATE TABLE IF NOT EXISTS confirmations (
+  id INTEGER PRIMARY KEY,
+  member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+  user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  voted_mode TEXT NOT NULL,
+  booth_id INTEGER REFERENCES booths(id) ON DELETE SET NULL,
+  preference INTEGER,
+  is_primary INTEGER NOT NULL DEFAULT 0,
+  undone INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_conf_member ON confirmations(member_id);
+
+CREATE TABLE IF NOT EXISTS contact_log (
+  id INTEGER PRIMARY KEY,
+  member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+  user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  channel TEXT NOT NULL CHECK (channel IN ('call','whatsapp','email')),
+  purpose TEXT NOT NULL DEFAULT 'reminder',
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS templates (
+  key TEXT NOT NULL,
+  lang TEXT NOT NULL CHECK (lang IN ('en','hi')),
+  subject TEXT,
+  body TEXT NOT NULL,
+  PRIMARY KEY (key, lang)
+);
+
+CREATE TABLE IF NOT EXISTS audit_log (
+  id INTEGER PRIMARY KEY,
+  user_id INTEGER,
+  action TEXT NOT NULL,
+  detail TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+`);
+
+// Default message templates (editable by admins in the app).
+const seedTpl = db.prepare('INSERT OR IGNORE INTO templates (key, lang, subject, body) VALUES (?,?,?,?)');
+seedTpl.run('reminder_whatsapp', 'en', null,
+  'Dear {name}, this is {sender} from CS Suman Kumar Jha\'s team. A gentle reminder to cast your vote at {booth}, {booth_address}. Your 1st preference to Ballot No. 9 matters. Thank you!');
+seedTpl.run('reminder_whatsapp', 'hi', null,
+  'नमस्ते {name} जी, मैं {sender}, CS सुमन कुमार झा की टीम से। कृपया {booth}, {booth_address} पर अपना वोट अवश्य डालें। बैलेट नंबर 9 को आपकी पहली वरीयता महत्वपूर्ण है। धन्यवाद!');
+seedTpl.run('reminder_evoting_whatsapp', 'en', null,
+  'Dear {name}, this is {sender} from CS Suman Kumar Jha\'s team. A gentle reminder to cast your e-vote before the window closes. Your 1st preference to Ballot No. 9 matters. Thank you!');
+seedTpl.run('reminder_evoting_whatsapp', 'hi', null,
+  'नमस्ते {name} जी, मैं {sender}, CS सुमन कुमार झा की टीम से। कृपया समय रहते अपना ई-वोट अवश्य डालें। बैलेट नंबर 9 को आपकी पहली वरीयता महत्वपूर्ण है। धन्यवाद!');
+seedTpl.run('thankyou_whatsapp', 'en', null,
+  'Dear {name}, thank you for voting today. Your support means a great deal to CS Suman Kumar Jha and the whole team. — {sender}');
+seedTpl.run('thankyou_whatsapp', 'hi', null,
+  'नमस्ते {name} जी, आज मतदान करने के लिए हार्दिक धन्यवाद। आपका समर्थन CS सुमन कुमार झा और पूरी टीम के लिए बहुत मायने रखता है। — {sender}');
+seedTpl.run('reminder_email', 'en', 'A gentle reminder from CS Suman Kumar Jha\'s team',
+  'Dear {name},\n\nA gentle reminder to cast your vote at {booth}, {booth_address}.\n\nWarm regards,\n{sender}\nTeam CS Suman Kumar Jha');
+seedTpl.run('thankyou_email', 'en', 'Thank you, {name}',
+  'Dear {name},\n\nThank you for taking the time to vote today. Your support means a great deal to CS Suman Kumar Jha and the whole team.\n\nProfession First. Always.\n\nWarm regards,\nTeam CS Suman Kumar Jha');
+
+function audit(userId, action, detail) {
+  db.prepare('INSERT INTO audit_log (user_id, action, detail) VALUES (?,?,?)')
+    .run(userId || null, action, detail ? JSON.stringify(detail) : null);
+}
+
+module.exports = { db, audit, DATA_DIR };

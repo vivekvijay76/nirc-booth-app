@@ -1,0 +1,723 @@
+/* Team Suman · NIRC 2026 — booth and e-voting management (front end, no build step) */
+'use strict';
+
+const S = { me: null, templates: [], booths: null, users: null, lang: localStorage.getItem('lang') || 'en', es: null };
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+const app = $('#app');
+
+// ---------- utilities ----------
+const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
+const n = v => Number(v || 0);
+const initials = name => String(name || '?').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase();
+const fmtTime = s => { if (!s) return ''; const d = new Date(s.replace(' ', 'T') + 'Z'); return d.toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); };
+const PREF_LABEL = p => (p == null || p === -1 ? 'Not recorded' : p === 0 ? 'Not disclosed' : `${p}${['', 'st', 'nd', 'rd', 'th', 'th'][p]} pref`);
+const MODE_LABEL = { registered: 'Registered booth', other: 'Other booth', evoting: 'E-voting' };
+
+function toast(msg, err) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.className = 'toast' + (err ? ' err' : '');
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => t.classList.add('hidden'), 3800);
+}
+function modal(html) { $('#modal-card').innerHTML = html; $('#modal').classList.remove('hidden'); return $('#modal-card'); }
+function closeModal() { $('#modal').classList.add('hidden'); $('#modal-card').innerHTML = ''; }
+$('#modal').addEventListener('click', e => { if (e.target.id === 'modal' || e.target.closest('[data-close]')) closeModal(); });
+
+async function api(path, opts = {}) {
+  const o = { method: opts.method || 'GET', headers: {}, credentials: 'same-origin' };
+  if (opts.body instanceof FormData) o.body = opts.body;
+  else if (opts.body !== undefined) { o.headers['Content-Type'] = 'application/json'; o.body = JSON.stringify(opts.body); }
+  const r = await fetch(path, o);
+  let data = null;
+  try { data = await r.json(); } catch { /* empty */ }
+  if (r.status === 401 && path !== '/api/login') { S.me = null; location.hash = '#/login'; throw new Error('Please log in.'); }
+  if (!r.ok) { const e = new Error((data && data.error) || 'Request failed.'); e.data = data; throw e; }
+  return data;
+}
+
+// Broken or missing photos fall back to initials.
+document.addEventListener('error', e => {
+  const img = e.target;
+  if (img.tagName === 'IMG' && img.classList.contains('photo')) {
+    const d = document.createElement('div');
+    d.className = 'initials' + (img.classList.contains('big') ? ' big' : '');
+    d.textContent = img.dataset.ini || '?';
+    img.replaceWith(d);
+  }
+}, true);
+
+const photo = (m, big) => m.has_photo
+  ? `<img class="photo${big ? ' big' : ''}" src="/api/photo/${m.id}" alt="" loading="lazy" data-ini="${esc(initials(m.name))}">`
+  : `<div class="initials${big ? ' big' : ''}">${esc(initials(m.name))}</div>`;
+
+// ---------- message templates & contact links ----------
+function tpl(key) {
+  return S.templates.find(t => t.key === key && t.lang === S.lang) || S.templates.find(t => t.key === key && t.lang === 'en') || { body: '' };
+}
+function fill(text, m) {
+  const vars = { name: m.name, booth: m.booth_name || '', booth_address: m.booth_address || '', sender: S.me ? S.me.name : '' };
+  return String(text || '').replace(/\{(\w+)\}/g, (_, k) => (vars[k] != null ? vars[k] : ''));
+}
+function waNumber(mobile) {
+  let d = String(mobile || '').replace(/\D/g, '');
+  if (d.length === 11 && d.startsWith('0')) d = d.slice(1);
+  if (d.length === 10) d = '91' + d;
+  return d;
+}
+function waLink(m, key) { return `https://wa.me/${waNumber(m.mobile)}?text=${encodeURIComponent(fill(tpl(key).body, m))}`; }
+function mailLink(m) {
+  const t = tpl('reminder_email');
+  return `mailto:${encodeURIComponent(m.email || '')}?subject=${encodeURIComponent(fill(t.subject, m))}&body=${encodeURIComponent(fill(t.body, m))}`;
+}
+const reminderKey = m => (m.booth_kind === 'evoting' ? 'reminder_evoting_whatsapp' : 'reminder_whatsapp');
+function contactButtons(m, cls = '') {
+  return `<div class="quick ${cls}">
+    ${m.mobile ? `<a class="btn small" href="tel:${esc(m.mobile)}" data-log="call" data-id="${m.id}">Call</a>` : ''}
+    ${m.mobile ? `<a class="btn small wa" href="${esc(waLink(m, reminderKey(m)))}" target="_blank" rel="noopener" data-log="whatsapp" data-id="${m.id}">WhatsApp</a>` : ''}
+    ${m.email ? `<a class="btn small" href="${esc(mailLink(m))}" data-log="email" data-id="${m.id}">Email</a>` : ''}
+  </div>`;
+}
+// Log every contact action; the link itself opens the dialler / WhatsApp / mail app.
+document.addEventListener('click', e => {
+  const a = e.target.closest('a[data-log]');
+  if (!a) return;
+  fetch(`/api/members/${a.dataset.id}/contact`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', keepalive: true,
+    body: JSON.stringify({ channel: a.dataset.log, purpose: a.dataset.purpose || 'reminder' }),
+  }).catch(() => {});
+}, true);
+
+// ---------- offline queue for vote confirmations ----------
+const Q_KEY = 'confirmQueue';
+const queue = () => { try { return JSON.parse(localStorage.getItem(Q_KEY) || '[]'); } catch { return []; } };
+const saveQueue = q => localStorage.setItem(Q_KEY, JSON.stringify(q));
+async function flushQueue() {
+  const q = queue();
+  if (!q.length || !navigator.onLine) return;
+  const left = [];
+  for (const item of q) {
+    try { await api(`/api/members/${item.id}/confirm`, { method: 'POST', body: item.body }); }
+    catch (e) { if (e instanceof TypeError) left.push(item); }
+  }
+  saveQueue(left);
+  if (q.length !== left.length) toast(`${q.length - left.length} saved confirmation(s) synced.`);
+}
+window.addEventListener('online', flushQueue);
+setInterval(flushQueue, 30000);
+
+// ---------- shell ----------
+function nav() {
+  const me = S.me;
+  const r = location.hash.split('?')[0] || '#/';
+  const items = [];
+  if (me.isAdmin) items.push(['#/dash', 'Dashboard']);
+  if (!me.isAdmin || me.booths.length || me.refCount) items.push(['#/list', 'My list']);
+  if (me.isAdmin) items.push(['#/admin/members', 'Members'], ['#/admin/booths', 'Booths'], ['#/admin/team', 'Team'], ['#/admin/import', 'Import'], ['#/admin/templates', 'Messages']);
+  items.push(['#/account', 'Account']);
+  $('#nav').innerHTML = items.map(([h, l]) => `<a href="${h}" class="${r.startsWith(h) ? 'active' : ''}">${l}</a>`).join('');
+  $('#topbar').classList.remove('hidden');
+  const wm = $('#watermark');
+  wm.textContent = `Confidential · ${me.name}`;
+  wm.classList.remove('hidden');
+}
+
+function query() {
+  const q = location.hash.split('?')[1] || '';
+  return Object.fromEntries(new URLSearchParams(q));
+}
+
+async function route() {
+  if (S.es && !location.hash.startsWith('#/dash')) { S.es.close(); S.es = null; clearInterval(S.poll); }
+  const h = location.hash.split('?')[0];
+  if (!S.me) {
+    try { S.me = await api('/api/me'); S.templates = await api('/api/templates'); }
+    catch { return renderLogin(); }
+  }
+  if (h === '#/login') { location.hash = S.me.isAdmin ? '#/dash' : '#/list'; return; }
+  nav();
+  window.scrollTo(0, 0);
+  try {
+    let m;
+    if (h === '' || h === '#/' ) { location.hash = S.me.isAdmin ? '#/dash' : '#/list'; return; }
+    if (h === '#/list') return await renderList();
+    if ((m = h.match(/^#\/m\/(\d+)$/))) return await renderMember(Number(m[1]));
+    if (h === '#/account') return renderAccount();
+    if (!S.me.isAdmin) { location.hash = '#/list'; return; }
+    if (h === '#/dash') return await renderDash();
+    if (h === '#/admin/members') return await renderAdminMembers();
+    if ((m = h.match(/^#\/admin\/m\/(\d+|new)$/))) return await renderAdminMember(m[1]);
+    if (h === '#/admin/booths') return await renderBooths();
+    if (h === '#/admin/team') return await renderTeam();
+    if (h === '#/admin/import') return renderImport();
+    if (h === '#/admin/templates') return renderTemplates();
+    location.hash = '#/dash';
+  } catch (e) {
+    app.innerHTML = `<div class="card"><b>Could not load this page.</b><p class="muted">${esc(e.message)}</p></div>`;
+  }
+}
+window.addEventListener('hashchange', route);
+
+async function loadBooths(force) { if (!S.booths || force) S.booths = await api('/api/booths'); return S.booths; }
+async function loadUsers(force) { if (!S.users || force) S.users = await api('/api/admin/users'); return S.users; }
+
+// ---------- login ----------
+function renderLogin() {
+  $('#topbar').classList.add('hidden');
+  $('#watermark').classList.add('hidden');
+  app.innerHTML = `<div class="login card">
+    <div class="logo"><div class="ballot">9</div><h1>Team Suman</h1><div class="muted small">CS Suman Kumar Jha · ICSI NIRC 2026</div></div>
+    <form id="lf" class="stack">
+      <label class="field"><span>Username</span><input name="username" type="text" autocomplete="username" autocapitalize="none" required></label>
+      <label class="field"><span>Password</span><input name="password" type="password" autocomplete="current-password" required></label>
+      <button class="btn primary block" type="submit">Log in</button>
+      <p class="muted small">For campaign team members only. Ask the campaign admin for a login.</p>
+    </form></div>`;
+  $('#lf').addEventListener('submit', async e => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    try {
+      await api('/api/login', { method: 'POST', body: { username: f.get('username'), password: f.get('password') } });
+      S.me = null;
+      location.hash = '#/';
+      route();
+    } catch (err) { toast(err.message, true); }
+  });
+}
+
+// ---------- team: my list ----------
+const LS = { scope: 'mine', vote: 'pending', support: '', q: '', offset: 0 };
+async function renderList() {
+  const me = S.me;
+  const hasBooth = me.booths.length > 0, hasRef = me.refCount > 0;
+  const boothLine = me.booths.length ? me.booths.map(b => `<span class="pill ${b.kind === 'evoting' ? 'ev' : 'mine'}">${esc(b.name)}</span>`).join('') : '';
+  app.innerHTML = `
+    <h1>My list</h1>
+    ${boothLine ? `<div class="small muted" style="margin-bottom:8px">Assigned: ${boothLine}</div>` : ''}
+    ${!hasBooth && !hasRef ? '<div class="notice">No booth or reference members are assigned to you yet. The campaign admin will assign them.</div>' : ''}
+    <div class="tabs" id="scope">
+      <button class="tab" data-v="mine">All mine</button>
+      ${hasBooth ? '<button class="tab" data-v="booth">My booth</button>' : ''}
+      ${hasRef ? '<button class="tab" data-v="ref">My references</button>' : ''}
+    </div>
+    <div class="filters">
+      <input type="search" id="q" placeholder="Search name, membership no, mobile" value="${esc(LS.q)}">
+      <select id="vote"><option value="pending">Not voted</option><option value="voted">Voted</option><option value="">All</option></select>
+      <select id="support"><option value="">Any support</option><option>Committed</option><option>Leaning</option><option>Unknown</option><option>Not with us</option></select>
+    </div>
+    <div id="summary" class="small muted"></div>
+    <div id="list"></div>
+    <div class="pager" id="pager"></div>`;
+  $$('#scope .tab').forEach(b => {
+    b.classList.toggle('on', b.dataset.v === LS.scope);
+    b.onclick = () => { LS.scope = b.dataset.v; LS.offset = 0; renderList(); };
+  });
+  $('#vote').value = LS.vote; $('#support').value = LS.support;
+  $('#vote').onchange = e => { LS.vote = e.target.value; LS.offset = 0; loadList(); };
+  $('#support').onchange = e => { LS.support = e.target.value; LS.offset = 0; loadList(); };
+  let t;
+  $('#q').oninput = e => { clearTimeout(t); t = setTimeout(() => { LS.q = e.target.value; LS.offset = 0; loadList(); }, 300); };
+  await loadList();
+}
+
+async function loadList() {
+  const p = new URLSearchParams({ scope: LS.scope, vote: LS.vote, support: LS.support, q: LS.q, offset: LS.offset, limit: 50 });
+  const d = await api('/api/members?' + p);
+  $('#summary').textContent = `${d.total} member${d.total === 1 ? '' : 's'}`;
+  $('#list').innerHTML = d.rows.map(memberCard).join('') || '<div class="card muted">No members match.</div>';
+  $$('#list .member').forEach(el => { el.onclick = e => { if (!e.target.closest('a')) location.hash = `#/m/${el.dataset.id}`; }; });
+  pager(d, off => { LS.offset = off; loadList(); });
+}
+
+function pager(d, go) {
+  const el = $('#pager');
+  if (!el) return;
+  if (d.total <= d.limit) { el.innerHTML = ''; return; }
+  el.innerHTML = `<button class="btn small" id="prev" ${d.offset ? '' : 'disabled'}>Previous</button>
+    <span class="small muted">${d.offset + 1}–${Math.min(d.offset + d.limit, d.total)} of ${d.total}</span>
+    <button class="btn small" id="next" ${d.offset + d.limit < d.total ? '' : 'disabled'}>Next</button>`;
+  $('#prev').onclick = () => { go(Math.max(0, d.offset - d.limit)); window.scrollTo(0, 0); };
+  $('#next').onclick = () => { go(d.offset + d.limit); window.scrollTo(0, 0); };
+}
+
+function statusPills(m) {
+  const out = [];
+  out.push(m.vote_status === 'Voted'
+    ? `<span class="pill voted">Voted${m.voted_mode ? ' · ' + MODE_LABEL[m.voted_mode] : ''}${m.preference != null ? ' · ' + PREF_LABEL(m.preference) : ''}</span>`
+    : '<span class="pill pending">Not voted</span>');
+  if (m.support_status === 'Committed') out.push('<span class="pill committed">Committed</span>');
+  else out.push(`<span class="pill">${esc(m.support_status)}</span>`);
+  if (m.my_booth) out.push('<span class="pill mine">My booth</span>');
+  if (m.my_ref) out.push('<span class="pill mine">My reference</span>');
+  if (m.booth_kind === 'evoting') out.push('<span class="pill ev">E-voting</span>');
+  return out.join('');
+}
+
+function memberCard(m) {
+  return `<div class="card"><div class="member" data-id="${m.id}">
+    ${photo(m)}
+    <div class="grow">
+      <div class="name">${esc(m.name)}</div>
+      <div class="meta">${esc(m.membership_no)}${m.city ? ' · ' + esc(m.city) : ''}</div>
+      <div class="meta">${esc(m.booth_name || 'No booth')}${m.booth_address ? ' — ' + esc(m.booth_address) : ''}</div>
+      ${m.reference_names ? `<div class="meta">Ref: ${esc(m.reference_names)}</div>` : ''}
+      <div>${statusPills(m)}</div>
+    </div></div>
+    ${m.vote_status !== 'Voted' ? contactButtons(m) : ''}
+  </div>`;
+}
+
+// ---------- member detail ----------
+async function renderMember(id) {
+  const [m, booths] = await Promise.all([api(`/api/members/${id}`), loadBooths()]);
+  const ev = m.booth_kind === 'evoting';
+  const voted = m.vote_status === 'Voted';
+  app.innerHTML = `
+    <div class="row" style="margin-bottom:8px"><button type="button" class="btn small" id="back">← Back</button>
+      ${S.me.isAdmin ? `<a href="#/admin/m/${m.id}" class="btn small">Edit record</a>` : ''}</div>
+    <div class="card">
+      <div class="row" style="align-items:flex-start">${photo(m, true)}
+        <div class="grow"><h1 style="margin:0">${esc(m.name)}</h1>
+          <div class="muted">${esc(m.membership_no)}</div><div>${statusPills(m)}</div></div></div>
+      <dl class="kv" style="margin-top:12px">
+        <dt>${ev ? 'Votes by' : 'Polling booth'}</dt><dd>${esc(m.booth_name || '—')}</dd>
+        ${!ev ? `<dt>Booth address</dt><dd>${esc(m.booth_address || '—')}</dd>` : ''}
+        <dt>Mobile</dt><dd>${esc(m.mobile || '—')}</dd>
+        <dt>Email</dt><dd>${esc(m.email || '—')}${m.opted_out ? ' <span class="pill">Opted out of email</span>' : ''}</dd>
+        <dt>City</dt><dd>${esc([m.city, m.state, m.pincode].filter(Boolean).join(', ') || '—')}</dd>
+        <dt>References</dt><dd>${m.references.length ? m.references.map(r => `<span class="pill ref">${esc(r.name)}${r.relation ? ' · ' + esc(r.relation) : ''}</span>`).join('') : '—'}</dd>
+        ${voted ? `<dt>Confirmed</dt><dd>${esc(m.confirmed_by_name || '')} · ${fmtTime(m.confirmed_at)}${m.voted_booth_name && m.voted_mode === 'other' ? ' · at ' + esc(m.voted_booth_name) : ''}</dd>` : ''}
+      </dl>
+    </div>
+
+    <div class="card">
+      <div class="row"><h2 class="grow" style="margin:0">Contact</h2>
+        <div class="tabs" style="margin:0"><button class="tab" data-lang="en">English</button><button class="tab" data-lang="hi">हिंदी</button></div></div>
+      <div id="contact">${contactButtons(m)}</div>
+      <label class="field" style="margin-top:10px"><span>Support status</span>
+        <select id="support">${['Committed', 'Leaning', 'Unknown', 'Not with us'].map(s => `<option ${s === m.support_status ? 'selected' : ''}>${s}</option>`).join('')}</select></label>
+    </div>
+
+    <div class="card" id="confirm-card">
+      <h2 style="margin-top:0">${voted ? 'Add a confirmation' : 'Confirm vote'}</h2>
+      ${voted ? '<p class="small muted">This vote is already counted. A second confirmation is recorded for cross-checking only.</p>' : ''}
+      <div class="small muted" style="margin-bottom:6px">Where did the member vote?</div>
+      <div class="choice" id="mode">
+        ${ev ? '<button data-v="evoting">Voted by e-voting</button>'
+             : `<button data-v="registered">At registered booth</button><button data-v="other">At another booth</button>`}
+      </div>
+      <div id="other-wrap" class="hidden" style="margin-top:8px">
+        <select id="other-booth"><option value="">Choose the booth…</option>
+          ${booths.filter(b => b.kind === 'booth' && b.id !== m.booth_id).map(b => `<option value="${b.id}">${esc(b.name)}${b.city ? ' — ' + esc(b.city) : ''}</option>`).join('')}
+        </select></div>
+      <div class="small muted" style="margin:12px 0 6px">Preference given to Suman (only if the member says)</div>
+      <div class="choice" id="pref">
+        ${[1, 2, 3, 4, 5].map(p => `<button data-v="${p}">${p}</button>`).join('')}<button data-v="0">Not disclosed</button>
+      </div>
+      <button class="btn good block" id="do-confirm" style="margin-top:14px" disabled>Confirm vote</button>
+      ${m.can_undo ? '<button class="btn danger block" id="undo" style="margin-top:8px">Undo vote</button>' : ''}
+    </div>
+
+    ${m.confirmations.length || m.contacts.length ? `<div class="card"><h2 style="margin-top:0">History</h2>
+      ${m.confirmations.map(c => `<div class="small">${c.undone ? '<s>' : ''}${c.is_primary ? 'Vote confirmed' : 'Second confirmation'} · ${MODE_LABEL[c.voted_mode] || c.voted_mode}${c.booth_name ? ' (' + esc(c.booth_name) + ')' : ''} · ${PREF_LABEL(c.preference)} · ${esc(c.user_name || '')} · ${fmtTime(c.created_at)}${c.undone ? '</s> (undone)' : ''}</div>`).join('')}
+      ${m.contacts.map(c => `<div class="small muted">${c.channel} (${c.purpose}) · ${esc(c.user_name || '')} · ${fmtTime(c.created_at)}</div>`).join('')}
+    </div>` : ''}`;
+
+  $('#back').onclick = () => (history.length > 1 ? history.back() : (location.hash = '#/list'));
+  $$('[data-lang]').forEach(b => {
+    b.classList.toggle('on', b.dataset.lang === S.lang);
+    b.onclick = () => { S.lang = b.dataset.lang; localStorage.setItem('lang', S.lang); $$('[data-lang]').forEach(x => x.classList.toggle('on', x === b)); $('#contact').innerHTML = contactButtons(m); };
+  });
+  $('#support').onchange = async e => {
+    try { await api(`/api/members/${id}/support`, { method: 'PATCH', body: { support_status: e.target.value } }); toast('Support status saved.'); }
+    catch (err) { toast(err.message, true); }
+  };
+
+  const sel = { mode: ev ? 'evoting' : null, pref: null };
+  const refresh = () => {
+    $$('#mode button').forEach(b => b.classList.toggle('on', b.dataset.v === sel.mode));
+    $$('#pref button').forEach(b => b.classList.toggle('on', String(sel.pref) === b.dataset.v));
+    $('#other-wrap').classList.toggle('hidden', sel.mode !== 'other');
+    $('#do-confirm').disabled = !sel.mode || (sel.mode === 'other' && !$('#other-booth').value);
+  };
+  $$('#mode button').forEach(b => { b.onclick = () => { sel.mode = b.dataset.v; refresh(); }; });
+  $$('#pref button').forEach(b => { b.onclick = () => { sel.pref = sel.pref === Number(b.dataset.v) ? null : Number(b.dataset.v); refresh(); }; });
+  $('#other-booth').onchange = refresh;
+  refresh();
+
+  $('#do-confirm').onclick = async () => {
+    const body = { mode: sel.mode, preference: sel.pref, booth_id: sel.mode === 'other' ? Number($('#other-booth').value) : undefined };
+    $('#do-confirm').disabled = true;
+    try {
+      const r = await api(`/api/members/${id}/confirm`, { method: 'POST', body });
+      if (r.second) {
+        toast(r.mismatch ? 'Recorded. The preference differs from the first confirmation — flagged for HQ.' : 'Second confirmation recorded.');
+        return renderMember(id);
+      }
+      const emailLine = r.email && r.email.sent ? 'Thank-you email sent.' : (m.email && !m.opted_out ? 'Thank-you email not sent (email service off).' : 'No email on record.');
+      const card = modal(`<h2 style="margin-top:0">Vote confirmed ✓</h2>
+        <p><b>${esc(m.name)}</b> is marked as voted.</p><p class="small muted">${emailLine}</p>
+        ${m.mobile ? `<a class="btn wa block" href="${esc(waLink(m, 'thankyou_whatsapp'))}" target="_blank" rel="noopener" data-log="whatsapp" data-purpose="thankyou" data-id="${m.id}">Send WhatsApp thank-you</a>` : ''}
+        <button class="btn block" data-close style="margin-top:8px">Done</button>`);
+      card.querySelector('[data-close]').addEventListener('click', () => renderMember(id));
+      card.querySelector('a.wa') && card.querySelector('a.wa').addEventListener('click', () => setTimeout(() => { closeModal(); renderMember(id); }, 400));
+    } catch (e) {
+      if (e instanceof TypeError) {
+        const q = queue(); q.push({ id, body, at: Date.now() }); saveQueue(q);
+        toast('No signal — confirmation saved on this phone and will sync automatically.');
+      } else toast(e.message, true);
+      $('#do-confirm').disabled = false;
+    }
+  };
+  if ($('#undo')) $('#undo').onclick = async () => {
+    if (!confirm('Undo this vote confirmation?')) return;
+    try { await api(`/api/members/${id}/undo`, { method: 'POST' }); toast('Vote undone.'); renderMember(id); }
+    catch (e) { toast(e.message, true); }
+  };
+}
+
+// ---------- dashboard ----------
+async function renderDash() {
+  app.innerHTML = '<div class="loading">Loading dashboard…</div>';
+  const draw = async () => {
+    const d = await api('/api/admin/dashboard');
+    if (!location.hash.startsWith('#/dash')) return;
+    const h = d.headline;
+    const booths = d.booths.filter(b => b.kind === 'booth' && n(b.members));
+    const ev = d.booths.filter(b => b.kind === 'evoting' && n(b.members));
+    const prefMap = Object.fromEntries(d.prefs.map(p => [p.preference, p.n]));
+    const prefRows = [1, 2, 3, 4, 5, 0, -1].map(p => [p, n(prefMap[p])]);
+    const prefMax = Math.max(1, ...prefRows.map(r => r[1]));
+    const boothRow = b => `<tr class="click" data-booth="${b.id}">
+      <td><b>${esc(b.name)}</b>${b.address && b.kind === 'booth' ? `<div class="small muted">${esc(b.address)}</div>` : ''}<div class="small muted">${esc(b.team || 'No team assigned')}</div></td>
+      <td class="num">${n(b.committed)}</td><td class="num">${n(b.committed_voted)}</td>
+      <td style="width:110px"><div class="bar"><i style="width:${pct(b.committed_voted, b.committed)}%"></i></div><div class="small muted">${pct(b.committed_voted, b.committed)}%</div></td>
+      <td class="num">${n(b.voted)}</td><td class="num">${n(b.first_pref)}</td>
+      ${b.kind === 'booth' ? `<td class="num">${n(b.cast_here_from_elsewhere)}</td>` : ''}</tr>`;
+    app.innerHTML = `
+      <div class="row"><h1 class="grow">Live dashboard</h1><span class="live ${S.es && S.es.readyState === 1 ? '' : 'off'}" id="live">${S.es && S.es.readyState === 1 ? 'Live' : 'Connecting'}</span></div>
+      <div class="kpis">
+        <div class="kpi accent"><b>${n(h.committed_voted)}</b><span>Committed members voted</span></div>
+        <div class="kpi"><b>${pct(h.committed_voted, h.committed)}%</b><span>of ${n(h.committed)} committed</span></div>
+        <div class="kpi"><b>${n(h.committed) - n(h.committed_voted)}</b><span>Committed, still pending</span></div>
+        <div class="kpi"><b>${n(h.voted)}</b><span>All confirmed votes</span></div>
+        <div class="kpi"><b>${n(prefMap[1])}</b><span>Gave 1st preference</span></div>
+        <div class="kpi"><b>${n(h.voted_elsewhere)}</b><span>Voted at another booth</span></div>
+        <div class="kpi"><b>${n(h.voted_evoting)}</b><span>Voted by e-voting</span></div>
+        <div class="kpi"><b>${n(h.members)}</b><span>Members in database</span></div>
+      </div>
+      ${d.mismatches ? `<div class="notice" style="margin-top:10px">${d.mismatches} member(s) have conflicting preference confirmations. Open them from Members to check.</div>` : ''}
+
+      <h2>Preference given to Suman</h2>
+      <div class="card">${prefRows.map(([p, c]) => `<div class="row small" style="margin:4px 0"><span style="width:110px">${PREF_LABEL(p)}</span>
+        <div class="bar grow ${p === 1 ? 'saffron' : ''}"><i style="width:${Math.round((c / prefMax) * 100)}%"></i></div><b style="width:44px;text-align:right">${c}</b></div>`).join('')}</div>
+
+      <h2>Polling booths <span class="small muted">· lagging booths first</span></h2>
+      <div class="card scroll"><table class="t"><thead><tr><th>Booth</th><th class="num">Committed</th><th class="num">Voted</th><th>Turnout</th><th class="num">All voted</th><th class="num">1st pref</th><th class="num">From other booths</th></tr></thead>
+        <tbody>${booths.map(boothRow).join('') || '<tr><td colspan="7" class="muted">No booths yet.</td></tr>'}</tbody></table></div>
+
+      ${ev.length ? `<h2>E-voting cities</h2>
+      <div class="card scroll"><table class="t"><thead><tr><th>City (coordinator)</th><th class="num">Committed</th><th class="num">Voted</th><th>Turnout</th><th class="num">All voted</th><th class="num">1st pref</th></tr></thead>
+        <tbody>${ev.map(boothRow).join('')}</tbody></table></div>` : ''}
+
+      <h2>Reference leaderboard</h2>
+      <div class="card scroll"><table class="t"><thead><tr><th>Core team member</th><th class="num">Target</th><th class="num">Tagged</th><th class="num">Voted</th><th class="num">1st pref</th><th>Of target</th></tr></thead>
+        <tbody>${d.leaderboard.map(l => `<tr class="click" data-ref="${l.id}"><td>${esc(l.name)}</td><td class="num">${n(l.target) || '—'}</td><td class="num">${n(l.tagged)}</td><td class="num">${n(l.voted)}</td><td class="num">${n(l.first_pref)}</td>
+          <td style="width:110px">${l.target ? `<div class="bar saffron"><i style="width:${Math.min(100, pct(l.voted, l.target))}%"></i></div><div class="small muted">${pct(l.voted, l.target)}%</div>` : ''}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">No references tagged yet.</td></tr>'}</tbody></table></div>
+
+      <h2>Latest confirmations</h2>
+      <div class="card">${d.recent.map(r => `<div class="small" style="padding:4px 0;border-bottom:1px solid #f3f4f6"><a href="#/m/${r.member_id}">${esc(r.member)}</a> · ${MODE_LABEL[r.voted_mode] || ''}${r.booth ? ' (' + esc(r.booth) + ')' : ''} · ${PREF_LABEL(r.preference)} · by ${esc(r.by_name || '')}${r.is_primary ? '' : ' · second confirmation'} · <span class="muted">${fmtTime(r.created_at)}</span></div>`).join('') || '<div class="muted">No votes confirmed yet.</div>'}</div>
+      <p class="small muted">Updated ${new Date(d.at).toLocaleTimeString('en-IN')}</p>`;
+    $$('tr[data-booth]').forEach(tr => { tr.onclick = () => { location.hash = `#/admin/members?booth=${tr.dataset.booth}`; }; });
+    $$('tr[data-ref]').forEach(tr => { tr.onclick = () => { location.hash = `#/admin/members?ref=${tr.dataset.ref}`; }; });
+  };
+  await draw();
+  if (!S.es) {
+    S.es = new EventSource('/api/admin/events');
+    let t;
+    const again = () => { clearTimeout(t); t = setTimeout(() => draw().catch(() => {}), 1200); };
+    S.es.addEventListener('vote', again);
+    S.es.addEventListener('update', again);
+    S.es.onopen = () => { const l = $('#live'); if (l) { l.className = 'live'; l.textContent = 'Live'; } };
+    S.es.onerror = () => { const l = $('#live'); if (l) { l.className = 'live off'; l.textContent = 'Reconnecting'; } };
+    // Safety net if the host buffers the live stream: refresh every 20 seconds anyway.
+    S.poll = setInterval(() => { if (location.hash.startsWith('#/dash')) draw().catch(() => {}); else clearInterval(S.poll); }, 20000);
+  }
+}
+
+// ---------- admin: members ----------
+const AM = { q: '', booth: '', support: '', vote: '', ref: '', offset: 0 };
+async function renderAdminMembers() {
+  const qs = query();
+  if (qs.booth !== undefined) { AM.booth = qs.booth; AM.offset = 0; }
+  if (qs.ref !== undefined) { AM.ref = qs.ref; AM.offset = 0; }
+  const [booths, users] = await Promise.all([loadBooths(true), loadUsers()]);
+  app.innerHTML = `
+    <div class="row"><h1 class="grow">Members</h1><a class="btn primary small" href="#/admin/m/new">Add member</a></div>
+    <div class="filters" style="grid-template-columns:1fr 1fr 1fr">
+      <input type="search" id="q" placeholder="Search name, membership no, mobile, city" value="${esc(AM.q)}" style="grid-column:1/-1">
+      <select id="booth"><option value="">All booths</option>${booths.map(b => `<option value="${b.id}">${esc(b.name)}</option>`).join('')}</select>
+      <select id="support"><option value="">Any support</option><option>Committed</option><option>Leaning</option><option>Unknown</option><option>Not with us</option></select>
+      <select id="vote"><option value="">Voted or not</option><option value="pending">Not voted</option><option value="voted">Voted</option></select>
+      <select id="ref" style="grid-column:1/-1"><option value="">Any reference</option>${users.filter(u => u.ref_count).map(u => `<option value="${u.id}">${esc(u.name)} (${u.ref_count})</option>`).join('')}</select>
+    </div>
+    <div id="summary" class="small muted"></div>
+    <div class="card scroll"><table class="t"><thead><tr><th></th><th>Member</th><th>Booth</th><th>References</th><th>Status</th></tr></thead><tbody id="rows"></tbody></table></div>
+    <div class="pager" id="pager"></div>`;
+  $('#booth').value = AM.booth; $('#support').value = AM.support; $('#vote').value = AM.vote; $('#ref').value = AM.ref;
+  ['booth', 'support', 'vote', 'ref'].forEach(k => { $('#' + k).onchange = e => { AM[k] = e.target.value; AM.offset = 0; load(); }; });
+  let t;
+  $('#q').oninput = e => { clearTimeout(t); t = setTimeout(() => { AM.q = e.target.value; AM.offset = 0; load(); }, 300); };
+  async function load() {
+    const p = new URLSearchParams({ scope: 'all', q: AM.q, booth_id: AM.booth, support: AM.support, vote: AM.vote, ref_user: AM.ref, offset: AM.offset, limit: 50 });
+    const d = await api('/api/members?' + p);
+    $('#summary').textContent = `${d.total} member${d.total === 1 ? '' : 's'}`;
+    $('#rows').innerHTML = d.rows.map(m => `<tr class="click" data-id="${m.id}"><td>${photo(m)}</td>
+      <td><b>${esc(m.name)}</b><div class="small muted">${esc(m.membership_no)} · ${esc(m.mobile || '')}</div></td>
+      <td class="small">${esc(m.booth_name || '—')}</td><td class="small">${esc(m.reference_names || '—')}</td><td>${statusPills(m)}</td></tr>`).join('')
+      || '<tr><td colspan="5" class="muted">No members match.</td></tr>';
+    $$('#rows tr[data-id]').forEach(tr => { tr.onclick = () => { location.hash = `#/m/${tr.dataset.id}`; }; });
+    pager(d, off => { AM.offset = off; load(); });
+  }
+  await load();
+}
+
+async function renderAdminMember(idParam) {
+  const isNew = idParam === 'new';
+  const [booths, users] = await Promise.all([loadBooths(), loadUsers()]);
+  const m = isNew ? { references: [], support_status: 'Unknown' } : await api(`/api/members/${idParam}`);
+  const refs = m.references.map(r => ({ user_id: r.user_id, relation: r.relation || '' }));
+  const f = (name, label, type = 'text') => `<label class="field"><span>${label}</span><input name="${name}" type="${type}" value="${esc(m[name] || '')}"></label>`;
+  app.innerHTML = `
+    <div class="row" style="margin-bottom:8px"><a class="btn small" href="#/admin/members">← Members</a>${!isNew ? `<a class="btn small" href="#/m/${m.id}">Open member card</a>` : ''}</div>
+    <h1>${isNew ? 'Add member' : 'Edit ' + esc(m.name)}</h1>
+    <form id="mf" class="card">
+      <div class="grid2">${f('membership_no', 'Membership number')}${f('name', 'Name')}${f('email', 'Email ID', 'email')}${f('mobile', 'Mobile number', 'tel')}
+        ${f('city', 'City')}${f('state', 'State')}${f('pincode', 'PIN code')}${f('photo_url', 'Photo URL', 'text')}</div>
+      <label class="field"><span>Polling booth / e-voting group</span><select name="booth_id"><option value="">— None —</option>
+        ${booths.map(b => `<option value="${b.id}" ${b.id === m.booth_id ? 'selected' : ''}>${esc(b.name)}${b.kind === 'evoting' ? ' (e-voting)' : ''}</option>`).join('')}</select></label>
+      <div class="grid2">
+        <label class="field"><span>Support status</span><select name="support_status">${['Committed', 'Leaning', 'Unknown', 'Not with us'].map(s => `<option ${s === m.support_status ? 'selected' : ''}>${s}</option>`).join('')}</select></label>
+        <label class="field" style="display:flex;gap:8px;align-items:center;margin-top:22px"><input type="checkbox" name="opted_out" ${m.opted_out ? 'checked' : ''}> Opted out of email</label>
+      </div>
+      <label class="field"><span>Notes</span><textarea name="notes" style="min-height:70px">${esc(m.notes || '')}</textarea></label>
+      <h2>References</h2><div id="refs"></div>
+      <button type="button" class="btn small" id="addref">+ Add reference</button>
+      <div class="row" style="margin-top:16px"><button class="btn primary grow" type="submit">Save</button>
+        ${!isNew ? '<button type="button" class="btn danger" id="del">Delete member</button>' : ''}</div>
+    </form>`;
+  const teamOpts = sel => users.filter(u => u.active).map(u => `<option value="${u.id}" ${u.id === sel ? 'selected' : ''}>${esc(u.name)}</option>`).join('');
+  const drawRefs = () => {
+    $('#refs').innerHTML = refs.map((r, i) => `<div class="row" style="margin-bottom:6px">
+      <select data-i="${i}" class="ref-user grow"><option value="">Choose team member…</option>${teamOpts(r.user_id)}</select>
+      <input data-i="${i}" class="ref-rel grow" type="text" placeholder="Relation (colleague, batchmate…)" value="${esc(r.relation)}">
+      <button type="button" class="btn small danger" data-rm="${i}">✕</button></div>`).join('') || '<p class="small muted">No references yet.</p>';
+    $$('.ref-user').forEach(s => { s.onchange = () => { refs[s.dataset.i].user_id = Number(s.value) || null; }; });
+    $$('.ref-rel').forEach(s => { s.oninput = () => { refs[s.dataset.i].relation = s.value; }; });
+    $$('[data-rm]').forEach(b => { b.onclick = () => { refs.splice(Number(b.dataset.rm), 1); drawRefs(); }; });
+  };
+  drawRefs();
+  $('#addref').onclick = () => { refs.push({ user_id: null, relation: '' }); drawRefs(); };
+  $('#mf').onsubmit = async e => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const body = Object.fromEntries(['membership_no', 'name', 'email', 'mobile', 'city', 'state', 'pincode', 'photo_url', 'booth_id', 'support_status', 'notes'].map(k => [k, fd.get(k)]));
+    body.opted_out = !!fd.get('opted_out');
+    body.references = refs.filter(r => r.user_id);
+    try {
+      if (isNew) { const r = await api('/api/admin/members', { method: 'POST', body }); toast('Member added.'); location.hash = `#/admin/m/${r.id}`; }
+      else { await api(`/api/admin/members/${m.id}`, { method: 'PUT', body }); toast('Saved.'); renderAdminMember(m.id); }
+    } catch (err) { toast(err.message, true); }
+  };
+  if ($('#del')) $('#del').onclick = async () => {
+    if (!confirm(`Delete ${m.name} permanently?`)) return;
+    try { await api(`/api/admin/members/${m.id}`, { method: 'DELETE' }); toast('Deleted.'); location.hash = '#/admin/members'; }
+    catch (err) { toast(err.message, true); }
+  };
+}
+
+// ---------- admin: booths & cities ----------
+async function renderBooths() {
+  const [booths, cities] = await Promise.all([loadBooths(true), api('/api/admin/cities')]);
+  const small = cities.filter(c => c.members < 100 && c.evoting < c.members);
+  app.innerHTML = `
+    <div class="row"><h1 class="grow">Booths and e-voting</h1><button class="btn primary small" id="add">Add booth</button></div>
+    <div class="card scroll"><table class="t"><thead><tr><th>Name</th><th>Type</th><th>Address</th><th class="num">Members</th><th>Team</th></tr></thead>
+      <tbody>${booths.map(b => `<tr class="click" data-id="${b.id}"><td><b>${esc(b.name)}</b>${b.code ? `<div class="small muted">${esc(b.code)}</div>` : ''}</td>
+        <td>${b.kind === 'evoting' ? '<span class="pill ev">E-voting</span>' : '<span class="pill">Booth</span>'}<div class="small muted">${esc(b.region)}</div></td>
+        <td class="small">${esc(b.address || '—')}</td><td class="num">${b.member_count}</td><td class="small">${esc(b.team_names || '—')}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">No booths yet. Import the booth list or add one.</td></tr>'}</tbody></table></div>
+
+    <h2>Cities with fewer than 100 members</h2>
+    <p class="small muted">Members in these cities vote by e-voting. Moving a city puts all its members into an "E-voting: City" group, which you then assign to a coordinator in Team.</p>
+    <div class="card scroll"><table class="t"><thead><tr><th>City</th><th class="num">Members</th><th class="num">Already e-voting</th><th></th></tr></thead>
+      <tbody>${small.map(c => `<tr><td>${esc(c.city)}</td><td class="num">${c.members}</td><td class="num">${n(c.evoting)}</td>
+        <td class="num"><button class="btn small" data-city="${esc(c.city)}">Move to e-voting</button></td></tr>`).join('') || '<tr><td colspan="4" class="muted">None pending.</td></tr>'}</tbody></table></div>`;
+  $('#add').onclick = () => boothModal({});
+  $$('tr[data-id]').forEach(tr => { tr.onclick = () => boothModal(booths.find(b => b.id === Number(tr.dataset.id))); });
+  $$('[data-city]').forEach(b => {
+    b.onclick = async () => {
+      if (!confirm(`Move all members of ${b.dataset.city} to e-voting?`)) return;
+      try { const r = await api('/api/admin/cities/evoting', { method: 'POST', body: { city: b.dataset.city } }); toast(`${r.moved} members moved to e-voting.`); renderBooths(); }
+      catch (e) { toast(e.message, true); }
+    };
+  });
+}
+
+function boothModal(b) {
+  const card = modal(`<h2 style="margin-top:0">${b.id ? 'Edit booth' : 'Add booth'}</h2>
+    <form id="bf">
+      <label class="field"><span>Name</span><input name="name" type="text" value="${esc(b.name || '')}" required></label>
+      <div class="grid2"><label class="field"><span>Code / number</span><input name="code" type="text" value="${esc(b.code || '')}"></label>
+        <label class="field"><span>City</span><input name="city" type="text" value="${esc(b.city || '')}"></label></div>
+      <label class="field"><span>Address</span><textarea name="address" style="min-height:70px">${esc(b.address || '')}</textarea></label>
+      <div class="grid2"><label class="field"><span>Region</span><select name="region"><option ${b.region !== 'Outside Delhi' ? 'selected' : ''}>Delhi</option><option ${b.region === 'Outside Delhi' ? 'selected' : ''}>Outside Delhi</option></select></label>
+        <label class="field"><span>Type</span><select name="kind"><option value="booth">Polling booth</option><option value="evoting" ${b.kind === 'evoting' ? 'selected' : ''}>E-voting group</option></select></label></div>
+      <div class="row"><button class="btn primary grow" type="submit">Save</button>${b.id ? '<button type="button" class="btn danger" id="bdel">Delete</button>' : ''}<button type="button" class="btn" data-close>Cancel</button></div>
+    </form>`);
+  card.querySelector('#bf').onsubmit = async e => {
+    e.preventDefault();
+    const body = Object.fromEntries(new FormData(e.target));
+    try {
+      await api(b.id ? `/api/admin/booths/${b.id}` : '/api/admin/booths', { method: b.id ? 'PUT' : 'POST', body });
+      closeModal(); toast('Booth saved.'); renderBooths();
+    } catch (err) { toast(err.message, true); }
+  };
+  const del = card.querySelector('#bdel');
+  if (del) del.onclick = async () => {
+    if (!confirm('Delete this booth?')) return;
+    try { await api(`/api/admin/booths/${b.id}`, { method: 'DELETE' }); closeModal(); toast('Deleted.'); renderBooths(); }
+    catch (err) { toast(err.message, true); }
+  };
+}
+
+// ---------- admin: team ----------
+async function renderTeam() {
+  const [users, booths] = await Promise.all([loadUsers(true), loadBooths(true)]);
+  const roleName = { super_admin: 'Super admin', admin: 'Admin', team: 'Team' };
+  app.innerHTML = `
+    <div class="row"><h1 class="grow">Team</h1><button class="btn primary small" id="add">Add team member</button></div>
+    <p class="small muted">A team member can be posted at booths, coordinate e-voting cities, and be a reference owner — all on one login.</p>
+    <div class="card scroll"><table class="t"><thead><tr><th>Name</th><th>Role</th><th>Booths / e-voting</th><th class="num">References</th><th class="num">Target</th></tr></thead>
+      <tbody>${users.map(u => `<tr class="click" data-id="${u.id}"><td><b>${esc(u.name)}</b>${u.active ? '' : ' <span class="pill">Disabled</span>'}<div class="small muted">${esc(u.username)} · ${esc(u.mobile || '')}</div></td>
+        <td>${roleName[u.role]}</td><td class="small">${esc(u.booth_names || '—')}</td><td class="num">${u.ref_count}</td><td class="num">${u.target || '—'}</td></tr>`).join('')}</tbody></table></div>`;
+  $('#add').onclick = () => userModal({ active: 1, role: 'team' }, booths);
+  $$('tr[data-id]').forEach(tr => { tr.onclick = () => userModal(users.find(u => u.id === Number(tr.dataset.id)), booths); });
+}
+
+function userModal(u, booths) {
+  const assigned = new Set(String(u.booth_ids || '').split(',').filter(Boolean).map(Number));
+  const superA = S.me.role === 'super_admin';
+  const card = modal(`<h2 style="margin-top:0">${u.id ? 'Edit ' + esc(u.name) : 'Add team member'}</h2>
+    <form id="uf">
+      <div class="grid2"><label class="field"><span>Full name</span><input name="name" type="text" value="${esc(u.name || '')}" required></label>
+        <label class="field"><span>Username</span><input name="username" type="text" autocapitalize="none" value="${esc(u.username || '')}" ${u.id ? 'disabled' : 'required'}></label>
+        <label class="field"><span>Mobile</span><input name="mobile" type="tel" value="${esc(u.mobile || '')}"></label>
+        <label class="field"><span>Commitment target (votes)</span><input name="target" type="number" min="0" value="${esc(u.target || 0)}"></label>
+        <label class="field"><span>Role</span><select name="role" ${superA ? '' : 'disabled'}>
+          <option value="team" ${u.role === 'team' ? 'selected' : ''}>Team member</option><option value="admin" ${u.role === 'admin' ? 'selected' : ''}>Admin</option><option value="super_admin" ${u.role === 'super_admin' ? 'selected' : ''}>Super admin</option></select></label>
+        <label class="field"><span>${u.id ? 'New password (leave blank to keep)' : 'Password (8+ characters)'}</span><input name="password" type="text" autocomplete="new-password" ${u.id ? '' : 'required'}></label></div>
+      ${u.id ? `<label class="field" style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="active" ${u.active ? 'checked' : ''}> Login active</label>` : ''}
+      <label class="field"><span>Assigned booths and e-voting groups</span><input type="search" id="bfilter" placeholder="Filter booths…"></label>
+      <div class="checklist" id="blist">${booths.map(b => `<label data-name="${esc(b.name.toLowerCase())}"><input type="checkbox" value="${b.id}" ${assigned.has(b.id) ? 'checked' : ''}> ${esc(b.name)}${b.kind === 'evoting' ? ' <span class="pill ev">E-voting</span>' : ''}</label>`).join('') || '<p class="small muted">No booths yet.</p>'}</div>
+      <div class="row" style="margin-top:12px"><button class="btn primary grow" type="submit">Save</button><button type="button" class="btn" data-close>Cancel</button></div>
+    </form>`);
+  card.querySelector('#bfilter').oninput = e => {
+    const q = e.target.value.toLowerCase();
+    $$('#blist label').forEach(l => { l.style.display = l.dataset.name.includes(q) ? '' : 'none'; });
+  };
+  card.querySelector('#uf').onsubmit = async e => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const body = { name: fd.get('name'), mobile: fd.get('mobile'), target: Number(fd.get('target')) || 0, password: fd.get('password') || undefined,
+      booth_ids: $$('#blist input:checked').map(i => Number(i.value)) };
+    if (superA) body.role = fd.get('role');
+    if (u.id) body.active = !!fd.get('active'); else body.username = fd.get('username');
+    try {
+      await api(u.id ? `/api/admin/users/${u.id}` : '/api/admin/users', { method: u.id ? 'PUT' : 'POST', body });
+      closeModal(); toast('Saved.'); S.users = null; renderTeam();
+    } catch (err) { toast(err.message, true); }
+  };
+}
+
+// ---------- admin: import ----------
+function renderImport() {
+  const box = (type, title, cols, note) => `<div class="card"><h2 style="margin-top:0">${title}</h2>
+    <p class="small muted">Excel (.xlsx) or CSV, first row = column headings. Columns: ${cols}</p>${note ? `<p class="small">${note}</p>` : ''}
+    <div class="row"><input type="file" accept=".xlsx,.csv" id="f-${type}" class="grow"><button class="btn primary small" data-type="${type}">Upload</button></div>
+    <div id="r-${type}" class="small" style="margin-top:8px"></div></div>`;
+  app.innerHTML = `<h1>Import data</h1>
+    <div class="notice" style="margin-bottom:10px">Import booths first, then team logins (in Team), then members, then references. Re-importing updates records by membership number — vote confirmations are never overwritten.</div>
+    ${box('booths', '1. Booth list', '<b>Booth name</b>, Booth code, Address, City, Region (Delhi / Outside Delhi), Type (booth / e-voting).')}
+    ${box('members', '2. NIRC member list', '<b>Membership number</b>, <b>Name</b>, Email ID, Mobile number, City, State, PIN code, Polling booth, Photo URL. Optional: Voting mode (e-voting), Support status, References (usernames separated by commas).',
+      'Booth names that are not in the booth list are created automatically — add their addresses afterwards in Booths.')}
+    ${box('references', '3. References', '<b>Membership number</b>, <b>Reference</b> (team member\'s username or full name; several separated by commas), Relation.')}`;
+  $$('button[data-type]').forEach(b => {
+    b.onclick = async () => {
+      const type = b.dataset.type;
+      const file = $(`#f-${type}`).files[0];
+      const out = $(`#r-${type}`);
+      if (!file) return toast('Choose a file first.', true);
+      const fd = new FormData(); fd.append('file', file);
+      b.disabled = true; out.textContent = 'Importing…';
+      try {
+        const r = await api(`/api/admin/import/${type}`, { method: 'POST', body: fd });
+        const parts = [`${r.rows} rows read`];
+        ['created', 'updated', 'added', 'skipped', 'refsAdded', 'unknownMembers'].forEach(k => { if (r[k]) parts.push(`${r[k]} ${k.replace(/([A-Z])/g, ' $1').toLowerCase()}`); });
+        out.innerHTML = `<div class="notice good">${esc(parts.join(' · '))}</div>${r.unknownRefs && r.unknownRefs.length ? `<p>Not matched to a team login: ${esc(r.unknownRefs.slice(0, 30).join(', '))}${r.unknownRefs.length > 30 ? '…' : ''}</p>` : ''}`;
+        S.booths = null; S.users = null;
+      } catch (e) {
+        out.innerHTML = `<div class="notice">${esc(e.message)}${e.data && e.data.found ? '<br>Headings found: ' + esc(e.data.found.join(', ')) : ''}</div>`;
+      }
+      b.disabled = false;
+    };
+  });
+}
+
+// ---------- admin: message templates ----------
+function renderTemplates() {
+  const label = { reminder_whatsapp: 'WhatsApp reminder — booth voters', reminder_evoting_whatsapp: 'WhatsApp reminder — e-voting members', thankyou_whatsapp: 'WhatsApp thank-you', reminder_email: 'Email reminder', thankyou_email: 'Automatic thank-you email' };
+  app.innerHTML = `<h1>Messages</h1>
+    <p class="small muted">Placeholders: {name} member's name · {booth} booth name · {booth_address} booth address · {sender} the team member sending it. Team members cannot edit these.</p>
+    <form id="tf">${S.templates.map((t, i) => `<div class="card"><b>${label[t.key] || t.key}</b> <span class="pill">${t.lang === 'hi' ? 'हिंदी' : 'English'}</span>
+      ${t.key.endsWith('_email') ? `<label class="field" style="margin-top:8px"><span>Subject</span><input type="text" data-i="${i}" data-f="subject" value="${esc(t.subject || '')}"></label>` : ''}
+      <label class="field" style="margin-top:8px"><span>Message</span><textarea data-i="${i}" data-f="body">${esc(t.body)}</textarea></label></div>`).join('')}
+      <button class="btn primary block" type="submit">Save messages</button></form>`;
+  $('#tf').onsubmit = async e => {
+    e.preventDefault();
+    const list = S.templates.map(t => ({ ...t }));
+    $$('#tf [data-i]').forEach(el => { list[el.dataset.i][el.dataset.f] = el.value; });
+    try { await api('/api/admin/templates', { method: 'PUT', body: list }); S.templates = await api('/api/templates'); toast('Messages saved.'); }
+    catch (err) { toast(err.message, true); }
+  };
+}
+
+// ---------- account ----------
+function renderAccount() {
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  app.innerHTML = `<h1>Account</h1>
+    <div class="card"><b>${esc(S.me.name)}</b><div class="muted small">${esc(S.me.username)} · ${S.me.isAdmin ? (S.me.role === 'super_admin' ? 'Super admin' : 'Admin') : 'Team member'}</div></div>
+    <div class="card"><h2 style="margin-top:0">Install on your phone</h2>
+      <p class="small">${ios ? 'In Safari, tap the Share button, then <b>Add to Home Screen</b>.' : 'In Chrome, open the ⋮ menu and tap <b>Install app</b> or <b>Add to Home screen</b>.'} The app then opens full-screen from its own icon.</p></div>
+    <form class="card" id="pf"><h2 style="margin-top:0">Change password</h2>
+      <label class="field"><span>Current password</span><input type="password" name="current" autocomplete="current-password" required></label>
+      <label class="field"><span>New password (8+ characters)</span><input type="password" name="next" autocomplete="new-password" required></label>
+      <button class="btn primary" type="submit">Update password</button></form>
+    <button class="btn danger block" id="logout">Log out</button>`;
+  $('#pf').onsubmit = async e => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    try { await api('/api/me/password', { method: 'POST', body: { current: fd.get('current'), next: fd.get('next') } }); toast('Password updated.'); e.target.reset(); }
+    catch (err) { toast(err.message, true); }
+  };
+  $('#logout').onclick = async () => {
+    await api('/api/logout', { method: 'POST' }).catch(() => {});
+    S.me = null; if (S.es) { S.es.close(); S.es = null; }
+    location.hash = '#/login'; renderLogin();
+  };
+}
+
+// ---------- start ----------
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+route().then(flushQueue);

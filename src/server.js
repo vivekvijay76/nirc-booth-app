@@ -1,0 +1,580 @@
+'use strict';
+require('dotenv').config();
+const path = require('path');
+const fs = require('fs');
+const crypto = require('crypto');
+const express = require('express');
+const helmet = require('helmet');
+const multer = require('multer');
+const { db, audit, DATA_DIR } = require('./db');
+const auth = require('./auth');
+const importer = require('./importer');
+const { sendMail, mailEnabled } = require('./mail');
+
+const app = express();
+const PORT = Number(process.env.PORT || 3000);
+const UNDO_MINUTES = Number(process.env.UNDO_MINUTES || 15);
+const PAGE_MAX = 100; // no endpoint returns more than this many members at once (no bulk export)
+
+app.set('trust proxy', 1);
+app.disable('x-powered-by');
+app.use(helmet({
+  contentSecurityPolicy: {
+    directives: {
+      defaultSrc: ["'self'"],
+      imgSrc: ["'self'", 'data:'],
+      connectSrc: ["'self'"],
+      scriptSrc: ["'self'"],
+      styleSrc: ["'self'", "'unsafe-inline'"],
+      frameAncestors: ["'none'"],
+      upgradeInsecureRequests: process.env.NODE_ENV === 'production' ? [] : null,
+    },
+  },
+  crossOriginEmbedderPolicy: false,
+}));
+app.use(express.json({ limit: '200kb' }));
+app.use(auth.loadUser);
+
+// Every API response is private and never cached.
+app.use('/api', (req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
+
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024 } });
+const wrap = fn => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+const bad = (res, msg, code = 400) => res.status(code).json({ error: msg });
+
+// ---------- Live events (dashboard) ----------
+const clients = new Set();
+function broadcast(type, payload) {
+  const msg = `event: ${type}\ndata: ${JSON.stringify(payload)}\n\n`;
+  for (const c of clients) c.write(msg);
+}
+setInterval(() => { for (const c of clients) c.write(': ping\n\n'); }, 25000).unref();
+
+// ---------- Helpers ----------
+function canAccess(user, memberId) {
+  if (auth.isAdmin(user)) return true;
+  return !!db.prepare(`SELECT 1 FROM members m WHERE m.id = ? AND (
+      m.booth_id IN (SELECT booth_id FROM booth_assignments WHERE user_id = ?)
+      OR m.id IN (SELECT member_id FROM member_references WHERE user_id = ?))`).get(memberId, user.id, user.id);
+}
+
+const MEMBER_SELECT = `
+  SELECT m.id, m.membership_no, m.name, m.email, m.mobile, m.city, m.state, m.pincode,
+    m.booth_id, b.name AS booth_name, b.address AS booth_address, b.kind AS booth_kind, b.region AS booth_region,
+    m.photo_url IS NOT NULL AND m.photo_url != '' AS has_photo,
+    m.support_status, m.vote_status, m.voted_mode, m.voted_booth_id, vb.name AS voted_booth_name,
+    m.preference, m.confirmed_at, cu.name AS confirmed_by_name, m.opted_out, m.notes,
+    (SELECT group_concat(u.name, ', ') FROM member_references r JOIN users u ON u.id = r.user_id WHERE r.member_id = m.id) AS reference_names
+  FROM members m
+  LEFT JOIN booths b ON b.id = m.booth_id
+  LEFT JOIN booths vb ON vb.id = m.voted_booth_id
+  LEFT JOIN users cu ON cu.id = m.confirmed_by`;
+
+function getMember(id, userId) {
+  const m = db.prepare(`${MEMBER_SELECT} WHERE m.id = ?`).get(id);
+  if (!m) return null;
+  m.references = db.prepare(`SELECT u.id AS user_id, u.name, r.relation FROM member_references r
+    JOIN users u ON u.id = r.user_id WHERE r.member_id = ? ORDER BY u.name`).all(id);
+  if (userId) {
+    m.my_booth = !!db.prepare('SELECT 1 FROM booth_assignments WHERE user_id = ? AND booth_id = ?').get(userId, m.booth_id);
+    m.my_ref = !!db.prepare('SELECT 1 FROM member_references WHERE user_id = ? AND member_id = ?').get(userId, id);
+  }
+  return m;
+}
+
+function renderTemplate(text, vars) {
+  return String(text || '').replace(/\{(\w+)\}/g, (_, k) => (vars[k] != null ? vars[k] : ''));
+}
+
+// ---------- Auth ----------
+app.post('/api/login', (req, res) => {
+  const { username, password } = req.body || {};
+  if (!username || !password) return bad(res, 'Enter your username and password.');
+  if (auth.throttle(`${req.ip}|${String(username).toLowerCase()}`)) return bad(res, 'Too many attempts. Try again in 15 minutes.', 429);
+  const u = db.prepare('SELECT * FROM users WHERE username = ?').get(String(username).trim());
+  if (!u || !u.active || !auth.checkPassword(String(password), u.password_hash)) return bad(res, 'Wrong username or password.', 401);
+  auth.createSession(res, u.id);
+  audit(u.id, 'login');
+  res.json({ ok: true });
+});
+
+app.post('/api/logout', (req, res) => { auth.destroySession(req, res); res.json({ ok: true }); });
+
+app.get('/api/me', auth.requireAuth, (req, res) => {
+  const u = req.user;
+  const booths = db.prepare(`SELECT b.id, b.name, b.address, b.kind FROM booth_assignments a JOIN booths b ON b.id = a.booth_id
+    WHERE a.user_id = ? ORDER BY b.kind, b.name`).all(u.id);
+  const refCount = db.prepare('SELECT COUNT(*) AS n FROM member_references WHERE user_id = ?').get(u.id).n;
+  res.json({ ...u, isAdmin: auth.isAdmin(u), booths, refCount, mailEnabled: mailEnabled(), undoMinutes: UNDO_MINUTES,
+    candidate: process.env.CANDIDATE_NAME || 'CS Suman Kumar Jha' });
+});
+
+app.post('/api/me/password', auth.requireAuth, (req, res) => {
+  const { current, next } = req.body || {};
+  const u = db.prepare('SELECT password_hash FROM users WHERE id = ?').get(req.user.id);
+  if (!auth.checkPassword(String(current || ''), u.password_hash)) return bad(res, 'Current password is wrong.');
+  if (!next || String(next).length < 8) return bad(res, 'New password must be at least 8 characters.');
+  db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(auth.hashPassword(String(next)), req.user.id);
+  audit(req.user.id, 'password_change');
+  res.json({ ok: true });
+});
+
+// ---------- Members (team + admin) ----------
+app.get('/api/members', auth.requireAuth, (req, res) => {
+  const u = req.user;
+  const where = [];
+  const params = {};
+  const admin = auth.isAdmin(u);
+  const scope = req.query.scope || (admin ? 'all' : 'mine');
+
+  if (!admin || scope !== 'all') {
+    params.uid = u.id;
+    if (scope === 'booth') where.push('m.booth_id IN (SELECT booth_id FROM booth_assignments WHERE user_id = @uid)');
+    else if (scope === 'ref') where.push('m.id IN (SELECT member_id FROM member_references WHERE user_id = @uid)');
+    else where.push(`(m.booth_id IN (SELECT booth_id FROM booth_assignments WHERE user_id = @uid)
+      OR m.id IN (SELECT member_id FROM member_references WHERE user_id = @uid))`);
+  }
+  if (req.query.q) {
+    params.q = `%${String(req.query.q).trim()}%`;
+    where.push('(m.name LIKE @q OR m.membership_no LIKE @q OR m.mobile LIKE @q OR m.city LIKE @q)');
+  }
+  if (req.query.vote === 'pending') where.push("m.vote_status = 'Not voted'");
+  if (req.query.vote === 'voted') where.push("m.vote_status = 'Voted'");
+  if (req.query.support) { params.support = req.query.support; where.push('m.support_status = @support'); }
+  if (req.query.booth_id) { params.booth = Number(req.query.booth_id); where.push('m.booth_id = @booth'); }
+  if (req.query.ref_user && admin) {
+    params.refu = Number(req.query.ref_user);
+    where.push('m.id IN (SELECT member_id FROM member_references WHERE user_id = @refu)');
+  }
+
+  const limit = Math.min(Number(req.query.limit) || 50, PAGE_MAX);
+  const offset = Math.max(Number(req.query.offset) || 0, 0);
+  const w = where.length ? `WHERE ${where.join(' AND ')}` : '';
+  const total = db.prepare(`SELECT COUNT(*) AS n FROM members m ${w}`).get(params).n;
+  const rows = db.prepare(`${MEMBER_SELECT} ${w}
+    ORDER BY CASE m.support_status WHEN 'Committed' THEN 0 WHEN 'Leaning' THEN 1 WHEN 'Unknown' THEN 2 ELSE 3 END,
+      m.vote_status = 'Voted', m.name LIMIT @limit OFFSET @offset`).all({ ...params, limit, offset });
+  if (!admin || scope !== 'all') {
+    const myBooths = new Set(db.prepare('SELECT booth_id FROM booth_assignments WHERE user_id = ?').all(u.id).map(r => r.booth_id));
+    const myRefs = new Set(db.prepare('SELECT member_id FROM member_references WHERE user_id = ?').all(u.id).map(r => r.member_id));
+    rows.forEach(r => { r.my_booth = myBooths.has(r.booth_id); r.my_ref = myRefs.has(r.id); });
+  }
+  res.json({ total, limit, offset, rows });
+});
+
+app.get('/api/members/:id', auth.requireAuth, (req, res) => {
+  const id = Number(req.params.id);
+  if (!canAccess(req.user, id)) return bad(res, 'This member is not on your list.', 403);
+  const m = getMember(id, req.user.id);
+  if (!m) return bad(res, 'Member not found.', 404);
+  m.confirmations = db.prepare(`SELECT c.id, c.voted_mode, b.name AS booth_name, c.preference, c.is_primary, c.undone, c.created_at, u.name AS user_name
+    FROM confirmations c LEFT JOIN booths b ON b.id = c.booth_id LEFT JOIN users u ON u.id = c.user_id
+    WHERE c.member_id = ? ORDER BY c.id DESC LIMIT 20`).all(id);
+  m.contacts = db.prepare(`SELECT c.channel, c.purpose, c.created_at, u.name AS user_name FROM contact_log c
+    LEFT JOIN users u ON u.id = c.user_id WHERE c.member_id = ? ORDER BY c.id DESC LIMIT 20`).all(id);
+  const primary = db.prepare('SELECT user_id, created_at FROM confirmations WHERE member_id = ? AND is_primary = 1 AND undone = 0 ORDER BY id DESC').get(id);
+  m.can_undo = !!primary && (auth.isAdmin(req.user) ||
+    (primary.user_id === req.user.id && Date.now() - Date.parse(primary.created_at + 'Z') < UNDO_MINUTES * 60000));
+  res.json(m);
+});
+
+app.get('/api/photo/:id', auth.requireAuth, wrap(async (req, res) => {
+  const id = Number(req.params.id);
+  if (!canAccess(req.user, id)) return res.status(403).end();
+  const m = db.prepare('SELECT photo_url FROM members WHERE id = ?').get(id);
+  if (!m || !m.photo_url || !/^https?:\/\//i.test(m.photo_url)) return res.status(404).end();
+  const dir = path.join(DATA_DIR, 'photos');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, crypto.createHash('sha1').update(m.photo_url).digest('hex'));
+  res.setHeader('Cache-Control', 'private, max-age=86400');
+  if (fs.existsSync(file)) {
+    const meta = fs.existsSync(file + '.type') ? fs.readFileSync(file + '.type', 'utf8') : 'image/jpeg';
+    res.type(meta);
+    return res.sendFile(file);
+  }
+  try {
+    const r = await fetch(m.photo_url, { signal: AbortSignal.timeout(8000), redirect: 'follow' });
+    const type = r.headers.get('content-type') || '';
+    if (!r.ok || !type.startsWith('image/')) return res.status(404).end();
+    const buf = Buffer.from(await r.arrayBuffer());
+    if (buf.length > 3 * 1024 * 1024) return res.status(404).end();
+    fs.writeFileSync(file, buf);
+    fs.writeFileSync(file + '.type', type);
+    res.type(type).send(buf);
+  } catch {
+    res.status(404).end();
+  }
+}));
+
+app.post('/api/members/:id/contact', auth.requireAuth, (req, res) => {
+  const id = Number(req.params.id);
+  if (!canAccess(req.user, id)) return bad(res, 'This member is not on your list.', 403);
+  const { channel, purpose } = req.body || {};
+  if (!['call', 'whatsapp', 'email'].includes(channel)) return bad(res, 'Unknown channel.');
+  db.prepare('INSERT INTO contact_log (member_id, user_id, channel, purpose) VALUES (?,?,?,?)')
+    .run(id, req.user.id, channel, purpose === 'thankyou' ? 'thankyou' : 'reminder');
+  res.json({ ok: true });
+});
+
+app.patch('/api/members/:id/support', auth.requireAuth, (req, res) => {
+  const id = Number(req.params.id);
+  if (!canAccess(req.user, id)) return bad(res, 'This member is not on your list.', 403);
+  const s = req.body && req.body.support_status;
+  if (!['Committed', 'Leaning', 'Unknown', 'Not with us'].includes(s)) return bad(res, 'Unknown status.');
+  db.prepare("UPDATE members SET support_status = ?, updated_at = datetime('now') WHERE id = ?").run(s, id);
+  audit(req.user.id, 'support_status', { member: id, status: s });
+  broadcast('update', { member: id });
+  res.json({ ok: true });
+});
+
+app.post('/api/members/:id/confirm', auth.requireAuth, wrap(async (req, res) => {
+  const id = Number(req.params.id);
+  if (!canAccess(req.user, id)) return bad(res, 'This member is not on your list.', 403);
+  const m = db.prepare(`SELECT m.*, b.kind AS booth_kind FROM members m LEFT JOIN booths b ON b.id = m.booth_id WHERE m.id = ?`).get(id);
+  if (!m) return bad(res, 'Member not found.', 404);
+  let { mode } = req.body || {};
+  let pref = req.body ? req.body.preference : null;
+  pref = pref === '' || pref == null ? null : Number(pref);
+  if (pref != null && !(Number.isInteger(pref) && pref >= 0 && pref <= 5)) return bad(res, 'Preference must be 1 to 5, or Not disclosed.');
+
+  let boothId;
+  if (mode === 'other' && Number(req.body.booth_id) === m.booth_id) mode = 'registered';
+  if (mode === 'registered') boothId = m.booth_id;
+  else if (mode === 'other') {
+    boothId = Number(req.body.booth_id);
+    const ob = db.prepare("SELECT id FROM booths WHERE id = ? AND kind = 'booth'").get(boothId);
+    if (!ob) return bad(res, 'Choose the booth where the member voted.');
+  } else if (mode === 'evoting') boothId = m.booth_kind === 'evoting' ? m.booth_id : null;
+  else return bad(res, 'Choose where the member voted.');
+
+  let second = false;
+  let mismatch = false;
+  db.transaction(() => {
+    const fresh = db.prepare('SELECT vote_status, preference FROM members WHERE id = ?').get(id);
+    if (fresh.vote_status === 'Voted') {
+      second = true;
+      mismatch = pref != null && fresh.preference != null && pref !== fresh.preference;
+      db.prepare('INSERT INTO confirmations (member_id, user_id, voted_mode, booth_id, preference, is_primary) VALUES (?,?,?,?,?,0)')
+        .run(id, req.user.id, mode, boothId, pref);
+      if (fresh.preference == null && pref != null) db.prepare('UPDATE members SET preference = ? WHERE id = ?').run(pref, id);
+    } else {
+      db.prepare(`UPDATE members SET vote_status = 'Voted', voted_mode = ?, voted_booth_id = ?, preference = ?,
+        confirmed_by = ?, confirmed_at = datetime('now'), updated_at = datetime('now') WHERE id = ?`)
+        .run(mode, boothId, pref, req.user.id, id);
+      db.prepare('INSERT INTO confirmations (member_id, user_id, voted_mode, booth_id, preference, is_primary) VALUES (?,?,?,?,?,1)')
+        .run(id, req.user.id, mode, boothId, pref);
+    }
+  })();
+  audit(req.user.id, second ? 'confirm_second' : 'confirm', { member: id, mode, booth: boothId, pref });
+  broadcast('vote', { member: id, name: m.name, by: req.user.name, second });
+
+  let email = { skipped: true };
+  if (!second && m.email && !m.opted_out && mailEnabled()) {
+    const t = db.prepare("SELECT subject, body FROM templates WHERE key = 'thankyou_email' AND lang = 'en'").get();
+    const b = db.prepare('SELECT name, address FROM booths WHERE id = ?').get(m.booth_id) || {};
+    const vars = { name: m.name, booth: b.name || '', booth_address: b.address || '', sender: req.user.name };
+    try {
+      email = await sendMail({ to: m.email, subject: renderTemplate(t.subject, vars), text: renderTemplate(t.body, vars) });
+      if (email.sent) db.prepare("INSERT INTO contact_log (member_id, user_id, channel, purpose) VALUES (?,?,'email','thankyou')").run(id, req.user.id);
+    } catch (e) {
+      email = { error: 'Thank-you email could not be sent.' };
+      console.error('mail error', e.message);
+    }
+  }
+  res.json({ ok: true, second, mismatch, email });
+}));
+
+app.post('/api/members/:id/undo', auth.requireAuth, (req, res) => {
+  const id = Number(req.params.id);
+  if (!canAccess(req.user, id)) return bad(res, 'This member is not on your list.', 403);
+  const primary = db.prepare('SELECT * FROM confirmations WHERE member_id = ? AND is_primary = 1 AND undone = 0 ORDER BY id DESC').get(id);
+  if (!primary) return bad(res, 'There is no vote to undo.');
+  const within = Date.now() - Date.parse(primary.created_at + 'Z') < UNDO_MINUTES * 60000;
+  if (!auth.isAdmin(req.user) && !(primary.user_id === req.user.id && within)) {
+    return bad(res, `Only the person who marked it can undo, within ${UNDO_MINUTES} minutes. Ask an admin.`, 403);
+  }
+  db.transaction(() => {
+    db.prepare('UPDATE confirmations SET undone = 1 WHERE member_id = ? AND undone = 0').run(id);
+    db.prepare(`UPDATE members SET vote_status = 'Not voted', voted_mode = NULL, voted_booth_id = NULL, preference = NULL,
+      confirmed_by = NULL, confirmed_at = NULL, updated_at = datetime('now') WHERE id = ?`).run(id);
+  })();
+  audit(req.user.id, 'undo_vote', { member: id });
+  broadcast('vote', { member: id, undo: true });
+  res.json({ ok: true });
+});
+
+// ---------- Booths & templates (read for everyone) ----------
+app.get('/api/booths', auth.requireAuth, (req, res) => {
+  const rows = db.prepare(`SELECT b.*, (SELECT COUNT(*) FROM members m WHERE m.booth_id = b.id) AS member_count,
+    (SELECT group_concat(u.name, ', ') FROM booth_assignments a JOIN users u ON u.id = a.user_id WHERE a.booth_id = b.id) AS team_names
+    FROM booths b ORDER BY b.kind, b.region, b.name`).all();
+  res.json(rows);
+});
+
+app.get('/api/templates', auth.requireAuth, (req, res) => {
+  res.json(db.prepare('SELECT * FROM templates ORDER BY key, lang').all());
+});
+
+// ---------- Admin ----------
+const admin = express.Router();
+admin.use(auth.requireAuth, auth.requireAdmin);
+
+const MEMBER_EDITABLE = ['membership_no', 'name', 'email', 'mobile', 'city', 'state', 'pincode', 'booth_id', 'photo_url', 'support_status', 'opted_out', 'notes'];
+
+function memberPayload(body) {
+  const out = {};
+  for (const k of MEMBER_EDITABLE) if (k in body) out[k] = body[k] === '' ? null : body[k];
+  if ('booth_id' in out && out.booth_id != null) out.booth_id = Number(out.booth_id);
+  if ('opted_out' in out) out.opted_out = out.opted_out ? 1 : 0;
+  if ('mobile' in out && out.mobile) out.mobile = String(out.mobile).replace(/[^\d+]/g, '');
+  return out;
+}
+
+function saveReferences(memberId, refs) {
+  if (!Array.isArray(refs)) return;
+  db.prepare('DELETE FROM member_references WHERE member_id = ?').run(memberId);
+  const ins = db.prepare('INSERT OR IGNORE INTO member_references (member_id, user_id, relation) VALUES (?,?,?)');
+  for (const r of refs) if (r && r.user_id) ins.run(memberId, Number(r.user_id), r.relation || null);
+}
+
+admin.post('/members', (req, res) => {
+  const d = memberPayload(req.body || {});
+  if (!d.membership_no || !d.name) return bad(res, 'Membership number and name are required.');
+  try {
+    const cols = Object.keys(d);
+    const id = db.prepare(`INSERT INTO members (${cols.join(',')}) VALUES (${cols.map(c => '@' + c).join(',')})`).run(d).lastInsertRowid;
+    saveReferences(id, req.body.references);
+    audit(req.user.id, 'member_create', { member: id });
+    res.json({ ok: true, id });
+  } catch (e) {
+    bad(res, /UNIQUE/.test(e.message) ? 'That membership number already exists.' : e.message);
+  }
+});
+
+admin.put('/members/:id', (req, res) => {
+  const id = Number(req.params.id);
+  const d = memberPayload(req.body || {});
+  if ('name' in d && !d.name) return bad(res, 'Name is required.');
+  if ('membership_no' in d && !d.membership_no) return bad(res, 'Membership number is required.');
+  try {
+    db.transaction(() => {
+      const cols = Object.keys(d);
+      if (cols.length) {
+        db.prepare(`UPDATE members SET ${cols.map(c => `${c} = @${c}`).join(', ')}, updated_at = datetime('now') WHERE id = @id`).run({ ...d, id });
+      }
+      saveReferences(id, req.body.references);
+    })();
+  } catch (e) {
+    return bad(res, /UNIQUE/.test(e.message) ? 'That membership number already exists.' : e.message);
+  }
+  audit(req.user.id, 'member_edit', { member: id, fields: Object.keys(d) });
+  broadcast('update', { member: id });
+  res.json({ ok: true });
+});
+
+admin.delete('/members/:id', (req, res) => {
+  const id = Number(req.params.id);
+  db.prepare('DELETE FROM members WHERE id = ?').run(id);
+  audit(req.user.id, 'member_delete', { member: id });
+  broadcast('update', { member: id });
+  res.json({ ok: true });
+});
+
+admin.post('/booths', (req, res) => {
+  const b = req.body || {};
+  if (!b.name) return bad(res, 'Booth name is required.');
+  try {
+    const id = db.prepare('INSERT INTO booths (name, code, address, city, region, kind) VALUES (?,?,?,?,?,?)')
+      .run(b.name.trim(), b.code || null, b.address || null, b.city || null, b.region === 'Outside Delhi' ? 'Outside Delhi' : 'Delhi', b.kind === 'evoting' ? 'evoting' : 'booth').lastInsertRowid;
+    audit(req.user.id, 'booth_create', { booth: id });
+    res.json({ ok: true, id });
+  } catch (e) { bad(res, /UNIQUE/.test(e.message) ? 'A booth with that name already exists.' : e.message); }
+});
+
+admin.put('/booths/:id', (req, res) => {
+  const b = req.body || {};
+  try {
+    db.prepare('UPDATE booths SET name = ?, code = ?, address = ?, city = ?, region = ?, kind = ? WHERE id = ?')
+      .run(b.name.trim(), b.code || null, b.address || null, b.city || null, b.region === 'Outside Delhi' ? 'Outside Delhi' : 'Delhi', b.kind === 'evoting' ? 'evoting' : 'booth', Number(req.params.id));
+  } catch (e) { return bad(res, /UNIQUE/.test(e.message) ? 'A booth with that name already exists.' : e.message); }
+  audit(req.user.id, 'booth_edit', { booth: Number(req.params.id) });
+  res.json({ ok: true });
+});
+
+admin.delete('/booths/:id', (req, res) => {
+  const id = Number(req.params.id);
+  const n = db.prepare('SELECT COUNT(*) AS n FROM members WHERE booth_id = ?').get(id).n;
+  if (n) return bad(res, `${n} members are registered at this booth. Move them first.`);
+  db.prepare('DELETE FROM booths WHERE id = ?').run(id);
+  audit(req.user.id, 'booth_delete', { booth: id });
+  res.json({ ok: true });
+});
+
+// Cities: member counts, and moving a small city to e-voting.
+admin.get('/cities', (req, res) => {
+  res.json(db.prepare(`SELECT COALESCE(NULLIF(TRIM(m.city), ''), 'Unknown city') AS city, COUNT(*) AS members,
+      SUM(b.kind = 'evoting') AS evoting
+    FROM members m LEFT JOIN booths b ON b.id = m.booth_id GROUP BY 1 ORDER BY members ASC, city`).all());
+});
+
+admin.post('/cities/evoting', (req, res) => {
+  const city = String((req.body || {}).city || '').trim();
+  if (!city) return bad(res, 'Choose a city.');
+  const groupId = importer.evotingGroupFor(city);
+  const r = db.prepare(`UPDATE members SET booth_id = ?, updated_at = datetime('now')
+    WHERE COALESCE(NULLIF(TRIM(city), ''), 'Unknown city') = ? COLLATE NOCASE`).run(groupId, city);
+  audit(req.user.id, 'city_to_evoting', { city, moved: r.changes });
+  res.json({ ok: true, moved: r.changes, booth_id: groupId });
+});
+
+admin.get('/users', (req, res) => {
+  res.json(db.prepare(`SELECT u.id, u.name, u.username, u.mobile, u.role, u.target, u.active,
+      (SELECT group_concat(booth_id) FROM booth_assignments a WHERE a.user_id = u.id) AS booth_ids,
+      (SELECT group_concat(b.name, ', ') FROM booth_assignments a JOIN booths b ON b.id = a.booth_id WHERE a.user_id = u.id) AS booth_names,
+      (SELECT COUNT(*) FROM member_references r WHERE r.user_id = u.id) AS ref_count
+    FROM users u ORDER BY u.role, u.name`).all());
+});
+
+function checkRoleChange(req, role) {
+  if (role && role !== 'team' && req.user.role !== 'super_admin') return 'Only the super admin can create or change admins.';
+  return null;
+}
+
+admin.post('/users', (req, res) => {
+  const b = req.body || {};
+  if (!b.name || !b.username || !b.password) return bad(res, 'Name, username and password are required.');
+  if (String(b.password).length < 8) return bad(res, 'Password must be at least 8 characters.');
+  const role = ['super_admin', 'admin', 'team'].includes(b.role) ? b.role : 'team';
+  const err = checkRoleChange(req, role);
+  if (err) return bad(res, err, 403);
+  try {
+    const id = db.prepare('INSERT INTO users (name, username, mobile, password_hash, role, target) VALUES (?,?,?,?,?,?)')
+      .run(b.name.trim(), b.username.trim(), b.mobile || null, auth.hashPassword(String(b.password)), role, Number(b.target) || 0).lastInsertRowid;
+    if (Array.isArray(b.booth_ids)) {
+      const ins = db.prepare('INSERT OR IGNORE INTO booth_assignments (user_id, booth_id) VALUES (?,?)');
+      b.booth_ids.forEach(bid => ins.run(id, Number(bid)));
+    }
+    audit(req.user.id, 'user_create', { user: id });
+    res.json({ ok: true, id });
+  } catch (e) { bad(res, /UNIQUE/.test(e.message) ? 'That username is taken.' : e.message); }
+});
+
+admin.put('/users/:id', (req, res) => {
+  const id = Number(req.params.id);
+  const b = req.body || {};
+  const target = db.prepare('SELECT role FROM users WHERE id = ?').get(id);
+  if (!target) return bad(res, 'User not found.', 404);
+  if (target.role !== 'team' && req.user.role !== 'super_admin' && id !== req.user.id) return bad(res, 'Only the super admin can edit admins.', 403);
+  const role = ['super_admin', 'admin', 'team'].includes(b.role) ? b.role : target.role;
+  if (role !== target.role && req.user.role !== 'super_admin') return bad(res, 'Only the super admin can change roles.', 403);
+  if (id === req.user.id && (b.active === false || role !== target.role)) return bad(res, 'You cannot deactivate or change your own role.');
+  db.transaction(() => {
+    db.prepare('UPDATE users SET name = COALESCE(?, name), mobile = ?, role = ?, target = ?, active = ? WHERE id = ?')
+      .run(b.name || null, b.mobile || null, role, Number(b.target) || 0, b.active === false ? 0 : 1, id);
+    if (b.password) {
+      if (String(b.password).length < 8) throw new Error('Password must be at least 8 characters.');
+      db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(auth.hashPassword(String(b.password)), id);
+      db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
+    }
+    if (b.active === false) db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
+    if (Array.isArray(b.booth_ids)) {
+      db.prepare('DELETE FROM booth_assignments WHERE user_id = ?').run(id);
+      const ins = db.prepare('INSERT OR IGNORE INTO booth_assignments (user_id, booth_id) VALUES (?,?)');
+      b.booth_ids.forEach(bid => ins.run(id, Number(bid)));
+    }
+  })();
+  audit(req.user.id, 'user_edit', { user: id });
+  res.json({ ok: true });
+});
+
+admin.put('/templates', (req, res) => {
+  const list = Array.isArray(req.body) ? req.body : [];
+  const up = db.prepare('UPDATE templates SET subject = ?, body = ? WHERE key = ? AND lang = ?');
+  db.transaction(() => list.forEach(t => { if (t.body) up.run(t.subject || null, t.body, t.key, t.lang); }))();
+  audit(req.user.id, 'templates_edit');
+  res.json({ ok: true });
+});
+
+admin.post('/import/:type', upload.single('file'), wrap(async (req, res) => {
+  if (!req.file) return bad(res, 'Choose a file to upload.');
+  const rows = await importer.readRows(req.file);
+  const fn = { members: importer.importMembers, booths: importer.importBooths, references: importer.importReferences }[req.params.type];
+  if (!fn) return bad(res, 'Unknown import type.');
+  const result = fn(rows);
+  if (result.error) return res.status(400).json(result);
+  audit(req.user.id, `import_${req.params.type}`, { rows: rows.length, ...result, unknownRefs: undefined });
+  broadcast('update', { import: req.params.type });
+  res.json({ rows: rows.length, ...result });
+}));
+
+admin.get('/dashboard', (req, res) => {
+  const one = sql => db.prepare(sql).get();
+  const headline = one(`SELECT
+      COUNT(*) AS members,
+      SUM(support_status = 'Committed') AS committed,
+      SUM(support_status = 'Committed' AND vote_status = 'Voted') AS committed_voted,
+      SUM(vote_status = 'Voted') AS voted,
+      SUM(voted_mode = 'other') AS voted_elsewhere,
+      SUM(voted_mode = 'evoting') AS voted_evoting
+    FROM members`);
+  const prefs = db.prepare(`SELECT COALESCE(preference, -1) AS preference, COUNT(*) AS n FROM members
+    WHERE vote_status = 'Voted' GROUP BY 1 ORDER BY 1`).all();
+  const booths = db.prepare(`SELECT b.id, b.name, b.address, b.region, b.kind,
+      (SELECT group_concat(u.name, ', ') FROM booth_assignments a JOIN users u ON u.id = a.user_id WHERE a.booth_id = b.id) AS team,
+      COUNT(m.id) AS members,
+      SUM(m.support_status = 'Committed') AS committed,
+      SUM(m.support_status = 'Committed' AND m.vote_status = 'Voted') AS committed_voted,
+      SUM(m.vote_status = 'Voted') AS voted,
+      SUM(m.preference = 1) AS first_pref,
+      (SELECT COUNT(*) FROM members x WHERE x.voted_booth_id = b.id AND x.voted_mode = 'other') AS cast_here_from_elsewhere
+    FROM booths b LEFT JOIN members m ON m.booth_id = b.id
+    GROUP BY b.id ORDER BY b.kind, (CAST(SUM(m.support_status = 'Committed' AND m.vote_status = 'Voted') AS REAL) / MAX(SUM(m.support_status = 'Committed'), 1)), b.name`).all();
+  const leaderboard = db.prepare(`SELECT u.id, u.name, u.target,
+      COUNT(m.id) AS tagged,
+      SUM(m.vote_status = 'Voted') AS voted,
+      SUM(m.preference = 1) AS first_pref
+    FROM users u JOIN member_references r ON r.user_id = u.id JOIN members m ON m.id = r.member_id
+    GROUP BY u.id ORDER BY voted DESC, tagged DESC`).all();
+  const mismatches = one(`SELECT COUNT(DISTINCT c.member_id) AS n FROM confirmations c JOIN members m ON m.id = c.member_id
+    WHERE c.undone = 0 AND c.is_primary = 0 AND c.preference IS NOT NULL AND m.preference IS NOT NULL AND c.preference != m.preference`).n;
+  const recent = db.prepare(`SELECT c.created_at, c.is_primary, c.voted_mode, c.preference, m.id AS member_id, m.name AS member, u.name AS by_name, b.name AS booth
+    FROM confirmations c JOIN members m ON m.id = c.member_id LEFT JOIN users u ON u.id = c.user_id LEFT JOIN booths b ON b.id = c.booth_id
+    WHERE c.undone = 0 ORDER BY c.id DESC LIMIT 15`).all();
+  res.json({ headline, prefs, booths, leaderboard, mismatches, recent, at: new Date().toISOString() });
+});
+
+admin.get('/events', (req, res) => {
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Accel-Buffering': 'no',
+  });
+  res.write(': connected\n\n');
+  clients.add(res);
+  req.on('close', () => clients.delete(res));
+});
+
+app.get('/api/health', (req, res) => { db.prepare('SELECT 1').get(); res.json({ ok: true }); });
+
+app.use('/api/admin', admin);
+app.use('/api', (req, res) => bad(res, 'Not found.', 404));
+
+// ---------- Static front end ----------
+const pub = path.join(__dirname, '..', 'public');
+app.get('/sw.js', (req, res) => { res.setHeader('Cache-Control', 'no-cache'); res.sendFile(path.join(pub, 'sw.js')); });
+app.use(express.static(pub, { index: 'index.html', maxAge: '1h' }));
+app.get('*', (req, res) => res.sendFile(path.join(pub, 'index.html')));
+
+app.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
+  console.error(err);
+  if (res.headersSent) return;
+  bad(res, err.message && err.message.length < 200 ? err.message : 'Something went wrong.', 500);
+});
+
+// First run without a terminal (e.g. cPanel): create the super admin from environment variables.
+if (process.env.INIT_ADMIN_USER && process.env.INIT_ADMIN_PASSWORD &&
+    !db.prepare("SELECT 1 FROM users WHERE role = 'super_admin'").get()) {
+  db.prepare("INSERT INTO users (name, username, password_hash, role) VALUES (?,?,?,'super_admin')")
+    .run(process.env.INIT_ADMIN_NAME || 'CS Suman Kumar Jha', process.env.INIT_ADMIN_USER, auth.hashPassword(process.env.INIT_ADMIN_PASSWORD));
+  console.log(`Created super admin "${process.env.INIT_ADMIN_USER}".`);
+}
+
+app.listen(PORT, process.env.HOST || '127.0.0.1', () => console.log(`NIRC booth app on http://${process.env.HOST || '127.0.0.1'}:${PORT}`));
