@@ -121,6 +121,16 @@ CREATE TABLE IF NOT EXISTS audit_log (
 );
 `);
 
+// Booth master: Booth No. (code) is the unique key; Venue, Address, City, State, PIN.
+// "name" is the display label, built as "Booth <No> — <Venue>" (e-voting groups keep their own name).
+{
+  const cols = db.prepare('PRAGMA table_info(booths)').all().map(c => c.name);
+  for (const c of ['venue', 'state', 'pincode']) if (!cols.includes(c)) db.exec(`ALTER TABLE booths ADD COLUMN ${c} TEXT`);
+  db.exec(`UPDATE booths SET code = NULLIF(TRIM(code), '') WHERE code IS NOT NULL AND TRIM(code) != code OR code = ''`);
+  try { db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_booths_code ON booths(code COLLATE NOCASE)'); }
+  catch (e) { console.error('Booth No. is not unique in existing data; fix duplicates in Booths:', e.message); }
+}
+
 // Default message templates (editable by admins in the app).
 const seedTpl = db.prepare('INSERT OR IGNORE INTO templates (key, lang, subject, body) VALUES (?,?,?,?)');
 seedTpl.run('reminder_whatsapp', 'en', null,

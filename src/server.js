@@ -307,7 +307,7 @@ app.post('/api/members/:id/undo', auth.requireAuth, (req, res) => {
 app.get('/api/booths', auth.requireAuth, (req, res) => {
   const rows = db.prepare(`SELECT b.*, (SELECT COUNT(*) FROM members m WHERE m.booth_id = b.id) AS member_count,
     (SELECT group_concat(u.name, ', ') FROM booth_assignments a JOIN users u ON u.id = a.user_id WHERE a.booth_id = b.id) AS team_names
-    FROM booths b ORDER BY b.kind, b.region, b.name`).all();
+    FROM booths b ORDER BY b.kind, b.region, CAST(b.code AS INTEGER), b.code, b.name`).all();
   res.json(rows);
 });
 
@@ -380,24 +380,40 @@ admin.delete('/members/:id', (req, res) => {
   res.json({ ok: true });
 });
 
+function boothFields(b, existing) {
+  const kind = b.kind === 'evoting' ? 'evoting' : 'booth';
+  const code = String(b.code || '').trim() || null;
+  const venue = String(b.venue || '').trim() || null;
+  const city = String(b.city || '').trim() || null;
+  if (kind === 'booth' && !code) throw new Error('Booth No. is required.');
+  const name = kind === 'booth' ? importer.boothName(code, venue) : (venue || (existing && existing.name) || '');
+  if (!name) throw new Error('Enter a name for the e-voting group.');
+  const region = b.region === 'Outside Delhi' || b.region === 'Delhi' ? b.region : importer.regionFor(`${city || ''} ${String(b.state || '')}`);
+  return { name, code, venue, address: String(b.address || '').trim() || null, city,
+    state: String(b.state || '').trim() || null, pincode: String(b.pincode || '').trim() || null, region, kind };
+}
+const boothErr = e => (/UNIQUE/.test(e.message) ? (/code/.test(e.message) ? 'A booth with that Booth No. already exists.' : 'A booth with that name already exists.') : e.message);
+
 admin.post('/booths', (req, res) => {
-  const b = req.body || {};
-  if (!b.name) return bad(res, 'Booth name is required.');
   try {
-    const id = db.prepare('INSERT INTO booths (name, code, address, city, region, kind) VALUES (?,?,?,?,?,?)')
-      .run(b.name.trim(), b.code || null, b.address || null, b.city || null, b.region === 'Outside Delhi' ? 'Outside Delhi' : 'Delhi', b.kind === 'evoting' ? 'evoting' : 'booth').lastInsertRowid;
+    const d = boothFields(req.body || {});
+    const id = db.prepare(`INSERT INTO booths (name, code, venue, address, city, state, pincode, region, kind)
+      VALUES (@name,@code,@venue,@address,@city,@state,@pincode,@region,@kind)`).run(d).lastInsertRowid;
     audit(req.user.id, 'booth_create', { booth: id });
     res.json({ ok: true, id });
-  } catch (e) { bad(res, /UNIQUE/.test(e.message) ? 'A booth with that name already exists.' : e.message); }
+  } catch (e) { bad(res, boothErr(e)); }
 });
 
 admin.put('/booths/:id', (req, res) => {
-  const b = req.body || {};
+  const id = Number(req.params.id);
+  const existing = db.prepare('SELECT * FROM booths WHERE id = ?').get(id);
+  if (!existing) return bad(res, 'Booth not found.');
   try {
-    db.prepare('UPDATE booths SET name = ?, code = ?, address = ?, city = ?, region = ?, kind = ? WHERE id = ?')
-      .run(b.name.trim(), b.code || null, b.address || null, b.city || null, b.region === 'Outside Delhi' ? 'Outside Delhi' : 'Delhi', b.kind === 'evoting' ? 'evoting' : 'booth', Number(req.params.id));
-  } catch (e) { return bad(res, /UNIQUE/.test(e.message) ? 'A booth with that name already exists.' : e.message); }
-  audit(req.user.id, 'booth_edit', { booth: Number(req.params.id) });
+    const d = boothFields(req.body || {}, existing);
+    db.prepare(`UPDATE booths SET name=@name, code=@code, venue=@venue, address=@address, city=@city, state=@state,
+      pincode=@pincode, region=@region, kind=@kind WHERE id=@id`).run({ ...d, id });
+  } catch (e) { return bad(res, boothErr(e)); }
+  audit(req.user.id, 'booth_edit', { booth: id });
   res.json({ ok: true });
 });
 

@@ -14,7 +14,7 @@ const MEMBER_FIELDS = {
   city: ['city'],
   state: ['state'],
   pincode: ['pincode', 'pin', 'pinno', 'postalcode', 'zip'],
-  booth: ['pollingbooth', 'booth', 'pollingbooths', 'pollingcentre', 'pollingcenter', 'pollingstation', 'boothname'],
+  booth: ['boothno', 'boothnumber', 'boothnum', 'boothcode', 'pollingbooth', 'booth', 'pollingbooths', 'pollingboothno', 'pollingcentre', 'pollingcenter', 'pollingstation', 'boothname'],
   photo_url: ['photo', 'photourl', 'photolink', 'image', 'imageurl', 'picture'],
   voting_mode: ['votingmode', 'mode', 'evoting'],
   support_status: ['supportstatus', 'status', 'commitment'],
@@ -22,10 +22,12 @@ const MEMBER_FIELDS = {
 };
 
 const BOOTH_FIELDS = {
-  name: ['boothname', 'pollingbooth', 'booth', 'name', 'pollingcentre', 'pollingcenter'],
-  code: ['boothcode', 'code', 'boothno', 'boothnumber'],
-  address: ['address', 'boothaddress', 'venue', 'venueaddress'],
+  code: ['boothno', 'boothnumber', 'boothnum', 'boothcode', 'code'],
+  venue: ['venue', 'venuename', 'boothname', 'pollingbooth', 'pollingcentre', 'pollingcenter', 'name'],
+  address: ['address', 'boothaddress', 'venueaddress'],
   city: ['city'],
+  state: ['state'],
+  pincode: ['pin', 'pincode', 'pinno', 'postalcode', 'zip'],
   region: ['region', 'zone', 'delhioutsidedelhi'],
   kind: ['type', 'kind', 'votingmode', 'mode'],
 };
@@ -90,13 +92,22 @@ function mapColumns(sampleRow, spec) {
 const regionFor = city => (/delhi/i.test(city || '') ? 'Delhi' : 'Outside Delhi');
 const cleanMobile = m => String(m || '').replace(/[^\d+]/g, '');
 
-function findOrCreateBooth(name, city) {
-  const n = String(name || '').trim();
-  if (!n) return null;
-  const hit = db.prepare('SELECT id FROM booths WHERE name = ?').get(n);
-  if (hit) return hit.id;
-  return db.prepare('INSERT INTO booths (name, city, region, kind) VALUES (?,?,?,?)')
-    .run(n, city || null, regionFor(city), 'booth').lastInsertRowid;
+// Display label for a polling booth, e.g. "Booth 12 — ICSI House".
+function boothName(code, venue) {
+  const c = String(code || '').trim(), v = String(venue || '').trim();
+  return c ? `Booth ${c}${v ? ' — ' + v : ''}` : v;
+}
+
+// Look up a member's booth by Booth No. (the unique key); falls back to the full booth label or a unique venue.
+function findBooth(value) {
+  const v = String(value || '').trim();
+  if (!v) return null;
+  const byCode = db.prepare('SELECT id FROM booths WHERE code = ? COLLATE NOCASE').get(v);
+  if (byCode) return byCode.id;
+  const byName = db.prepare('SELECT id FROM booths WHERE name = ?').get(v);
+  if (byName) return byName.id;
+  const byVenue = db.prepare('SELECT id FROM booths WHERE venue = ? COLLATE NOCASE').all(v);
+  return byVenue.length === 1 ? byVenue[0].id : null;
 }
 
 function evotingGroupFor(city) {
@@ -122,7 +133,7 @@ function importMembers(rows) {
   if (!col.membership_no || !col.name) {
     return { error: 'Could not find the Membership number and Name columns. Check the header row.', found: Object.keys(rows[0]) };
   }
-  const stats = { created: 0, updated: 0, skipped: 0, refsAdded: 0, unknownRefs: [] };
+  const stats = { created: 0, updated: 0, skipped: 0, refsAdded: 0, noBooth: 0, unknownRefs: [], unknownBooths: [] };
   const sel = db.prepare('SELECT id FROM members WHERE membership_no = ?');
   const ins = db.prepare(`INSERT INTO members (membership_no, name, email, mobile, city, state, pincode, booth_id, photo_url, support_status)
     VALUES (@membership_no,@name,@email,@mobile,@city,@state,@pincode,@booth_id,@photo_url,@support_status)`);
@@ -138,8 +149,16 @@ function importMembers(rows) {
       if (!membership_no || !name) { stats.skipped++; continue; }
       const city = g(r, 'city');
       const mode = norm(g(r, 'voting_mode'));
-      const booth_id = (mode === 'evoting' || mode === 'online' || mode === 'yes')
-        ? evotingGroupFor(city) : findOrCreateBooth(g(r, 'booth'), city);
+      let booth_id;
+      if (mode === 'evoting' || mode === 'online' || mode === 'yes') booth_id = evotingGroupFor(city);
+      else {
+        const boothVal = g(r, 'booth');
+        booth_id = findBooth(boothVal);
+        if (!booth_id && boothVal) {
+          stats.noBooth++;
+          if (!stats.unknownBooths.includes(boothVal)) stats.unknownBooths.push(boothVal);
+        }
+      }
       const statusRaw = g(r, 'support_status');
       const status = SUPPORT.find(s => norm(s) === norm(statusRaw)) || null;
       const data = {
@@ -168,25 +187,38 @@ function importMembers(rows) {
 function importBooths(rows) {
   if (!rows.length) return { error: 'The file has no data rows.' };
   const col = mapColumns(rows[0], BOOTH_FIELDS);
-  if (!col.name) return { error: 'Could not find a Booth name column.', found: Object.keys(rows[0]) };
-  const stats = { created: 0, updated: 0, skipped: 0 };
+  if (!col.code) return { error: 'Could not find the Booth No. column.', found: Object.keys(rows[0]) };
+  const stats = { created: 0, updated: 0, skipped: 0, duplicateBoothNos: [] };
   const g = (r, f) => (col[f] ? String(r[col[f]] || '').trim() : '');
+  const seen = new Set();
   db.transaction(() => {
     for (const r of rows) {
-      const name = g(r, 'name');
-      if (!name) { stats.skipped++; continue; }
+      const code = g(r, 'code');
+      if (!code) { stats.skipped++; continue; }
+      if (seen.has(code.toLowerCase())) { stats.skipped++; stats.duplicateBoothNos.push(code); continue; }
+      seen.add(code.toLowerCase());
+      const venue = g(r, 'venue') || null;
       const city = g(r, 'city') || null;
+      const state = g(r, 'state') || null;
       const regionRaw = norm(g(r, 'region'));
-      const region = regionRaw ? (regionRaw === 'delhi' ? 'Delhi' : 'Outside Delhi') : regionFor(city);
-      const kind = ['evoting', 'online', 'e'].includes(norm(g(r, 'kind'))) ? 'evoting' : 'booth';
-      const hit = db.prepare('SELECT id FROM booths WHERE name = ?').get(name);
+      const regionGiven = regionRaw ? (regionRaw === 'delhi' ? 'Delhi' : 'Outside Delhi') : null;
+      const kindRaw = norm(g(r, 'kind'));
+      const kind = kindRaw ? (['evoting', 'online', 'e'].includes(kindRaw) ? 'evoting' : 'booth') : null;
+      const d = { code, venue, name: boothName(code, venue), address: g(r, 'address') || null, city, state,
+        pincode: g(r, 'pincode') || null, region: regionGiven || regionFor(`${city || ''} ${state || ''}`), kind: kind || 'booth',
+        regionGiven, kindGiven: kind };
+      const hit = db.prepare('SELECT id FROM booths WHERE code = ? COLLATE NOCASE').get(code);
       if (hit) {
-        db.prepare(`UPDATE booths SET code=COALESCE(?,code), address=COALESCE(?,address), city=COALESCE(?,city), region=?, kind=? WHERE id=?`)
-          .run(g(r, 'code') || null, g(r, 'address') || null, city, region, kind, hit.id);
+        db.prepare(`UPDATE booths SET venue=COALESCE(@venue,venue), address=COALESCE(@address,address), city=COALESCE(@city,city),
+          state=COALESCE(@state,state), pincode=COALESCE(@pincode,pincode), kind=COALESCE(@kindGiven,kind) WHERE id=@id`).run({ ...d, id: hit.id });
+        const cur = db.prepare('SELECT venue, city, state FROM booths WHERE id = ?').get(hit.id);
+        db.prepare('UPDATE booths SET name = ?, region = ? WHERE id = ?')
+          .run(boothName(code, cur.venue), regionGiven || regionFor(`${cur.city || ''} ${cur.state || ''}`), hit.id);
         stats.updated++;
       } else {
-        db.prepare('INSERT INTO booths (name, code, address, city, region, kind) VALUES (?,?,?,?,?,?)')
-          .run(name, g(r, 'code') || null, g(r, 'address') || null, city, region, kind);
+        const { regionGiven: _r, kindGiven: _k, ...row } = d;
+        db.prepare(`INSERT INTO booths (name, code, venue, address, city, state, pincode, region, kind)
+          VALUES (@name,@code,@venue,@address,@city,@state,@pincode,@region,@kind)`).run(row);
         stats.created++;
       }
     }
@@ -220,4 +252,4 @@ function importReferences(rows) {
   return { ok: true, columns: col, ...stats };
 }
 
-module.exports = { readRows, importMembers, importBooths, importReferences, evotingGroupFor, regionFor };
+module.exports = { readRows, importMembers, importBooths, importReferences, evotingGroupFor, regionFor, boothName };

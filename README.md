@@ -71,13 +71,14 @@ Use a sender on the domain already authenticated in Brevo (SPF/DKIM/DMARC). Emai
 
 ## 5. Load the data (in the app, as admin)
 
-1. **Import → Booth list** — Booth name, Booth code, Address, City, Region (Delhi / Outside Delhi), Type (booth / e-voting)
+1. **Import → Booth master** — Booth No. (unique key), Venue, Address, City, State, PIN
 2. **Team** — create every team member's login; assign booths / e-voting groups; set each core member's target
-3. **Import → Member list** — Membership number, Name, Email ID, Mobile number, City, State, PIN code, Polling booth, Photo URL
+3. **Import → Member list** — Membership number, Name, Email ID, Mobile number, City, State, PIN code, Booth No., Photo URL
 4. **Import → References** — Membership number, Reference (username or full name; several with commas), Relation
 5. **Booths → Cities with fewer than 100 members → Move to e-voting**, then assign each "E-voting: City" group in Team
 
-Headings are matched loosely. Re-importing updates by membership number and never touches vote confirmations.
+Members are linked to booths by Booth No.; any number not in the booth master is listed after the import.
+Headings are matched loosely. Re-importing updates booths by Booth No. and members by membership number and never touches vote confirmations.
 
 ## Everyday commands
 

@@ -544,10 +544,10 @@ async function renderBooths() {
   const small = cities.filter(c => c.members < 100 && c.evoting < c.members);
   app.innerHTML = `
     <div class="row"><h1 class="grow">Booths and e-voting</h1><button class="btn primary small" id="add">Add booth</button></div>
-    <div class="card scroll"><table class="t"><thead><tr><th>Name</th><th>Type</th><th>Address</th><th class="num">Members</th><th>Team</th></tr></thead>
-      <tbody>${booths.map(b => `<tr class="click" data-id="${b.id}"><td><b>${esc(b.name)}</b>${b.code ? `<div class="small muted">${esc(b.code)}</div>` : ''}</td>
+    <div class="card scroll"><table class="t"><thead><tr><th>Booth No.</th><th>Venue</th><th>Type</th><th>Address</th><th class="num">Members</th><th>Team</th></tr></thead>
+      <tbody>${booths.map(b => `<tr class="click" data-id="${b.id}"><td><b>${esc(b.code || '—')}</b></td><td><b>${esc(b.venue || (b.kind === 'evoting' ? b.name : '') || '—')}</b></td>
         <td>${b.kind === 'evoting' ? '<span class="pill ev">E-voting</span>' : '<span class="pill">Booth</span>'}<div class="small muted">${esc(b.region)}</div></td>
-        <td class="small">${esc(b.address || '—')}</td><td class="num">${b.member_count}</td><td class="small">${esc(b.team_names || '—')}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">No booths yet. Import the booth list or add one.</td></tr>'}</tbody></table></div>
+        <td class="small">${esc([b.address, b.city, b.state, b.pincode].filter(Boolean).join(', ') || '—')}</td><td class="num">${b.member_count}</td><td class="small">${esc(b.team_names || '—')}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">No booths yet. Import the booth list or add one.</td></tr>'}</tbody></table></div>
 
     <h2>Cities with fewer than 100 members</h2>
     <p class="small muted">Members in these cities vote by e-voting. Moving a city puts all its members into an "E-voting: City" group, which you then assign to a coordinator in Team.</p>
@@ -568,10 +568,12 @@ async function renderBooths() {
 function boothModal(b) {
   const card = modal(`<h2 style="margin-top:0">${b.id ? 'Edit booth' : 'Add booth'}</h2>
     <form id="bf">
-      <label class="field"><span>Name</span><input name="name" type="text" value="${esc(b.name || '')}" required></label>
-      <div class="grid2"><label class="field"><span>Code / number</span><input name="code" type="text" value="${esc(b.code || '')}"></label>
-        <label class="field"><span>City</span><input name="city" type="text" value="${esc(b.city || '')}"></label></div>
+      <div class="grid2"><label class="field"><span>Booth No. (unique)</span><input name="code" type="text" value="${esc(b.code || '')}"></label>
+        <label class="field"><span>Venue</span><input name="venue" type="text" value="${esc(b.venue || (b.kind === 'evoting' ? b.name : '') || '')}"></label></div>
       <label class="field"><span>Address</span><textarea name="address" style="min-height:70px">${esc(b.address || '')}</textarea></label>
+      <div class="grid2"><label class="field"><span>City</span><input name="city" type="text" value="${esc(b.city || '')}"></label>
+        <label class="field"><span>State</span><input name="state" type="text" value="${esc(b.state || '')}"></label></div>
+      <label class="field"><span>PIN</span><input name="pincode" type="text" inputmode="numeric" value="${esc(b.pincode || '')}"></label>
       <div class="grid2"><label class="field"><span>Region</span><select name="region"><option ${b.region !== 'Outside Delhi' ? 'selected' : ''}>Delhi</option><option ${b.region === 'Outside Delhi' ? 'selected' : ''}>Outside Delhi</option></select></label>
         <label class="field"><span>Type</span><select name="kind"><option value="booth">Polling booth</option><option value="evoting" ${b.kind === 'evoting' ? 'selected' : ''}>E-voting group</option></select></label></div>
       <div class="row"><button class="btn primary grow" type="submit">Save</button>${b.id ? '<button type="button" class="btn danger" id="bdel">Delete</button>' : ''}<button type="button" class="btn" data-close>Cancel</button></div>
@@ -649,9 +651,10 @@ function renderImport() {
     <div id="r-${type}" class="small" style="margin-top:8px"></div></div>`;
   app.innerHTML = `<h1>Import data</h1>
     <div class="notice" style="margin-bottom:10px">Import booths first, then team logins (in Team), then members, then references. Re-importing updates records by membership number — vote confirmations are never overwritten.</div>
-    ${box('booths', '1. Booth list', '<b>Booth name</b>, Booth code, Address, City, Region (Delhi / Outside Delhi), Type (booth / e-voting).')}
-    ${box('members', '2. NIRC member list', '<b>Membership number</b>, <b>Name</b>, Email ID, Mobile number, City, State, PIN code, Polling booth, Photo URL. Optional: Voting mode (e-voting), Support status, References (usernames separated by commas).',
-      'Booth names that are not in the booth list are created automatically — add their addresses afterwards in Booths.')}
+    ${box('booths', '1. Booth master', '<b>Booth No.</b> (unique), Venue, Address, City, State, PIN. Optional: Region (Delhi / Outside Delhi — worked out from City if left out), Type (booth / e-voting).',
+      'Re-importing updates each booth by its Booth No.')}
+    ${box('members', '2. NIRC member list', '<b>Membership number</b>, <b>Name</b>, Email ID, Mobile number, City, State, PIN code, Booth No., Photo URL. Optional: Voting mode (e-voting), Support status, References (usernames separated by commas).',
+      'Each member is linked to their booth by Booth No. from the booth master. Numbers not found there are listed after the import — add those booths, then import the members again.')}
     ${box('references', '3. References', '<b>Membership number</b>, <b>Reference</b> (team member\'s username or full name; several separated by commas), Relation.')}`;
   $$('button[data-type]').forEach(b => {
     b.onclick = async () => {
@@ -664,8 +667,8 @@ function renderImport() {
       try {
         const r = await api(`/api/admin/import/${type}`, { method: 'POST', body: fd });
         const parts = [`${r.rows} rows read`];
-        ['created', 'updated', 'added', 'skipped', 'refsAdded', 'unknownMembers'].forEach(k => { if (r[k]) parts.push(`${r[k]} ${k.replace(/([A-Z])/g, ' $1').toLowerCase()}`); });
-        out.innerHTML = `<div class="notice good">${esc(parts.join(' · '))}</div>${r.unknownRefs && r.unknownRefs.length ? `<p>Not matched to a team login: ${esc(r.unknownRefs.slice(0, 30).join(', '))}${r.unknownRefs.length > 30 ? '…' : ''}</p>` : ''}`;
+        ['created', 'updated', 'added', 'skipped', 'refsAdded', 'noBooth', 'unknownMembers'].forEach(k => { if (r[k]) parts.push(`${r[k]} ${k.replace(/([A-Z])/g, ' $1').toLowerCase()}`); });
+        out.innerHTML = `<div class="notice good">${esc(parts.join(' · '))}</div>${r.unknownRefs && r.unknownRefs.length ? `<p>Not matched to a team login: ${esc(r.unknownRefs.slice(0, 30).join(', '))}${r.unknownRefs.length > 30 ? '…' : ''}</p>` : ''}${r.unknownBooths && r.unknownBooths.length ? `<p>Booth No. not in the booth master (members left without a booth): ${esc(r.unknownBooths.slice(0, 30).join(', '))}${r.unknownBooths.length > 30 ? '…' : ''}</p>` : ''}${r.duplicateBoothNos && r.duplicateBoothNos.length ? `<p>Repeated Booth No. in the file (later rows skipped): ${esc(r.duplicateBoothNos.slice(0, 30).join(', '))}</p>` : ''}`;
         S.booths = null; S.users = null;
       } catch (e) {
         out.innerHTML = `<div class="notice">${esc(e.message)}${e.data && e.data.found ? '<br>Headings found: ' + esc(e.data.found.join(', ')) : ''}</div>`;
