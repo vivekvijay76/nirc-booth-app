@@ -59,7 +59,7 @@ function canAccess(user, memberId) {
 }
 
 const MEMBER_SELECT = `
-  SELECT m.id, m.membership_no, m.name, m.email, m.mobile, m.city, m.state, m.pincode,
+  SELECT m.id, m.membership_no, m.category, m.member_no, m.in_practice, m.designation, m.name, m.email, m.mobile, m.city, m.state, m.pincode,
     m.booth_id, b.name AS booth_name, b.address AS booth_address, b.kind AS booth_kind, b.region AS booth_region,
     m.photo_url IS NOT NULL AND m.photo_url != '' AS has_photo,
     m.support_status, m.vote_status, m.voted_mode, m.voted_booth_id, vb.name AS voted_booth_name,
@@ -136,7 +136,7 @@ app.get('/api/members', auth.requireAuth, (req, res) => {
   }
   if (req.query.q) {
     params.q = `%${String(req.query.q).trim()}%`;
-    where.push('(m.name LIKE @q OR m.membership_no LIKE @q OR m.mobile LIKE @q OR m.city LIKE @q)');
+    where.push('(m.name LIKE @q OR m.membership_no LIKE @q OR m.member_no LIKE @q OR m.mobile LIKE @q OR m.city LIKE @q OR m.designation LIKE @q)');
   }
   if (req.query.vote === 'pending') where.push("m.vote_status = 'Not voted'");
   if (req.query.vote === 'voted') where.push("m.vote_status = 'Voted'");
@@ -319,7 +319,7 @@ app.get('/api/templates', auth.requireAuth, (req, res) => {
 const admin = express.Router();
 admin.use(auth.requireAuth, auth.requireAdmin);
 
-const MEMBER_EDITABLE = ['membership_no', 'name', 'email', 'mobile', 'city', 'state', 'pincode', 'booth_id', 'photo_url', 'support_status', 'opted_out', 'notes'];
+const MEMBER_EDITABLE = ['membership_no', 'category', 'member_no', 'in_practice', 'designation', 'name', 'email', 'mobile', 'city', 'state', 'pincode', 'booth_id', 'photo_url', 'support_status', 'opted_out', 'notes'];
 
 function memberPayload(body) {
   const out = {};

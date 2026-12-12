@@ -7,13 +7,19 @@ const { db } = require('./db');
 const norm = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 
 const MEMBER_FIELDS = {
-  membership_no: ['membershipnumber', 'membershipno', 'memno', 'membership', 'membershipnum', 'acsfcsno', 'memberno'],
+  membership_no: ['membershipno', 'membershipnumber', 'membershipnum', 'memno', 'membership', 'acsfcsno'],
   name: ['name', 'nameofthemember', 'membername', 'fullname', 'nameofmember'],
   email: ['email', 'emailid', 'emailaddress', 'mail'],
+  category: ['acsfcs', 'acsorfcs', 'category', 'membershiptype', 'membertype'],
+  member_no: ['memberno', 'membernumber', 'membernum'],
+  in_practice: ['inpractice', 'practice', 'practicestatus', 'cp', 'cop'],
+  designation: ['designationorganisationaddress', 'designationorganizationaddress', 'designationorganisation', 'designationorganization',
+    'designation', 'organisation', 'organization', 'address'],
   mobile: ['mobile', 'mobilenumber', 'mobileno', 'phone', 'phonenumber', 'contact', 'contactnumber'],
   city: ['city'],
   state: ['state'],
   pincode: ['pincode', 'pin', 'pinno', 'postalcode', 'zip'],
+  booth_venue: ['boothvenue', 'venue'],
   booth: ['boothno', 'boothnumber', 'boothnum', 'boothcode', 'pollingbooth', 'booth', 'pollingbooths', 'pollingboothno', 'pollingcentre', 'pollingcenter', 'pollingstation', 'boothname'],
   photo_url: ['photo', 'photourl', 'photolink', 'image', 'imageurl', 'picture'],
   voting_mode: ['votingmode', 'mode', 'evoting'],
@@ -79,12 +85,16 @@ async function readRows(file) {
   return rows;
 }
 
+// Aliases are tried in order, so the first one listed wins when a file has several similar headings.
 function mapColumns(sampleRow, spec) {
   const map = {};
   const keys = Object.keys(sampleRow || {});
+  const used = new Set();
   for (const [field, aliases] of Object.entries(spec)) {
-    const hit = keys.find(k => aliases.includes(norm(k)));
-    if (hit) map[field] = hit;
+    for (const a of aliases) {
+      const hit = keys.find(k => norm(k) === a && !used.has(k));
+      if (hit) { map[field] = hit; used.add(hit); break; }
+    }
   }
   return map;
 }
@@ -130,30 +140,34 @@ const SUPPORT = ['Committed', 'Leaning', 'Unknown', 'Not with us'];
 function importMembers(rows) {
   if (!rows.length) return { error: 'The file has no data rows.' };
   const col = mapColumns(rows[0], MEMBER_FIELDS);
-  if (!col.membership_no || !col.name) {
+  if ((!col.membership_no && !col.member_no) || !col.name) {
     return { error: 'Could not find the Membership number and Name columns. Check the header row.', found: Object.keys(rows[0]) };
   }
   const stats = { created: 0, updated: 0, skipped: 0, refsAdded: 0, noBooth: 0, unknownRefs: [], unknownBooths: [] };
   const sel = db.prepare('SELECT id FROM members WHERE membership_no = ?');
-  const ins = db.prepare(`INSERT INTO members (membership_no, name, email, mobile, city, state, pincode, booth_id, photo_url, support_status)
-    VALUES (@membership_no,@name,@email,@mobile,@city,@state,@pincode,@booth_id,@photo_url,@support_status)`);
+  const ins = db.prepare(`INSERT INTO members (membership_no, name, email, mobile, city, state, pincode, booth_id, photo_url, support_status,
+      category, member_no, in_practice, designation)
+    VALUES (@membership_no,@name,@email,@mobile,@city,@state,@pincode,@booth_id,@photo_url,@support_status,
+      @category,@member_no,@in_practice,@designation)`);
   const upd = db.prepare(`UPDATE members SET name=@name, email=@email, mobile=@mobile, city=@city, state=@state, pincode=@pincode,
+    category=@category, member_no=@member_no, in_practice=@in_practice, designation=@designation,
     booth_id=@booth_id, photo_url=@photo_url, support_status=COALESCE(@support_status_upd, support_status), updated_at=datetime('now') WHERE id=@id`);
   const addRef = db.prepare('INSERT OR IGNORE INTO member_references (member_id, user_id) VALUES (?,?)');
   const g = (r, f) => (col[f] ? String(r[col[f]] || '').trim() : '');
 
   db.transaction(() => {
     for (const r of rows) {
-      const membership_no = g(r, 'membership_no');
+      const category = g(r, 'category'), member_no = g(r, 'member_no');
+      const membership_no = g(r, 'membership_no') || (member_no ? `${category ? category + ' ' : ''}${member_no}` : '');
       const name = g(r, 'name');
       if (!membership_no || !name) { stats.skipped++; continue; }
       const city = g(r, 'city');
       const mode = norm(g(r, 'voting_mode'));
       let booth_id;
-      if (mode === 'evoting' || mode === 'online' || mode === 'yes') booth_id = evotingGroupFor(city);
+      if (mode.includes('evoting') || ['online', 'remote', 'yes', 'e'].includes(mode)) booth_id = evotingGroupFor(city);
       else {
-        const boothVal = g(r, 'booth');
-        booth_id = findBooth(boothVal);
+        const boothVal = g(r, 'booth') || g(r, 'booth_venue');
+        booth_id = findBooth(g(r, 'booth')) || findBooth(g(r, 'booth_venue'));
         if (!booth_id && boothVal) {
           stats.noBooth++;
           if (!stats.unknownBooths.includes(boothVal)) stats.unknownBooths.push(boothVal);
@@ -165,6 +179,8 @@ function importMembers(rows) {
         membership_no, name, email: g(r, 'email') || null, mobile: cleanMobile(g(r, 'mobile')) || null,
         city: city || null, state: g(r, 'state') || null, pincode: g(r, 'pincode') || null,
         booth_id, photo_url: g(r, 'photo_url') || null,
+        category: category || null, member_no: member_no || null,
+        in_practice: g(r, 'in_practice') || null, designation: g(r, 'designation') || null,
         support_status: status || 'Unknown', support_status_upd: status,
       };
       const existing = sel.get(membership_no);

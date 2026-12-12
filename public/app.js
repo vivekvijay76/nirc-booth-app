@@ -280,13 +280,15 @@ async function renderMember(id) {
     <div class="card">
       <div class="row" style="align-items:flex-start">${photo(m, true)}
         <div class="grow"><h1 style="margin:0">${esc(m.name)}</h1>
-          <div class="muted">${esc(m.membership_no)}</div><div>${statusPills(m)}</div></div></div>
+          <div class="muted">${esc(m.membership_no)}${m.category && !String(m.membership_no).includes(m.category) ? ' · ' + esc(m.category) : ''}${m.member_no && m.member_no !== m.membership_no ? ' · Member No. ' + esc(m.member_no) : ''}</div><div>${statusPills(m)}</div></div></div>
       <dl class="kv" style="margin-top:12px">
         <dt>${ev ? 'Votes by' : 'Polling booth'}</dt><dd>${esc(m.booth_name || '—')}</dd>
         ${!ev ? `<dt>Booth address</dt><dd>${esc(m.booth_address || '—')}</dd>` : ''}
         <dt>Mobile</dt><dd>${esc(m.mobile || '—')}</dd>
         <dt>Email</dt><dd>${esc(m.email || '—')}${m.opted_out ? ' <span class="pill">Opted out of email</span>' : ''}</dd>
         <dt>City</dt><dd>${esc([m.city, m.state, m.pincode].filter(Boolean).join(', ') || '—')}</dd>
+        ${m.designation ? `<dt>Designation / Organisation</dt><dd>${esc(m.designation)}</dd>` : ''}
+        ${m.in_practice ? `<dt>In practice</dt><dd>${esc(m.in_practice)}</dd>` : ''}
         <dt>References</dt><dd>${m.references.length ? m.references.map(r => `<span class="pill ref">${esc(r.name)}${r.relation ? ' · ' + esc(r.relation) : ''}</span>`).join('') : '—'}</dd>
         ${voted ? `<dt>Confirmed</dt><dd>${esc(m.confirmed_by_name || '')} · ${fmtTime(m.confirmed_at)}${m.voted_booth_name && m.voted_mode === 'other' ? ' · at ' + esc(m.voted_booth_name) : ''}</dd>` : ''}
       </dl>
@@ -494,8 +496,10 @@ async function renderAdminMember(idParam) {
     <div class="row" style="margin-bottom:8px"><a class="btn small" href="#/admin/members">← Members</a>${!isNew ? `<a class="btn small" href="#/m/${m.id}">Open member card</a>` : ''}</div>
     <h1>${isNew ? 'Add member' : 'Edit ' + esc(m.name)}</h1>
     <form id="mf" class="card">
-      <div class="grid2">${f('membership_no', 'Membership number')}${f('name', 'Name')}${f('email', 'Email ID', 'email')}${f('mobile', 'Mobile number', 'tel')}
-        ${f('city', 'City')}${f('state', 'State')}${f('pincode', 'PIN code')}${f('photo_url', 'Photo URL', 'text')}</div>
+      <div class="grid2">${f('membership_no', 'Membership No.')}${f('name', 'Name')}${f('category', 'ACS/FCS')}${f('member_no', 'Member No.')}
+        ${f('email', 'Email', 'email')}${f('mobile', 'Mobile No.', 'tel')}${f('in_practice', 'In Practice')}${f('photo_url', 'Photo URL', 'text')}
+        ${f('city', 'City')}${f('state', 'State')}${f('pincode', 'PIN')}</div>
+      <label class="field"><span>Designation / Organisation / Address</span><textarea name="designation" style="min-height:60px">${esc(m.designation || '')}</textarea></label>
       <label class="field"><span>Polling booth / e-voting group</span><select name="booth_id"><option value="">— None —</option>
         ${booths.map(b => `<option value="${b.id}" ${b.id === m.booth_id ? 'selected' : ''}>${esc(b.name)}${b.kind === 'evoting' ? ' (e-voting)' : ''}</option>`).join('')}</select></label>
       <div class="grid2">
@@ -523,7 +527,7 @@ async function renderAdminMember(idParam) {
   $('#mf').onsubmit = async e => {
     e.preventDefault();
     const fd = new FormData(e.target);
-    const body = Object.fromEntries(['membership_no', 'name', 'email', 'mobile', 'city', 'state', 'pincode', 'photo_url', 'booth_id', 'support_status', 'notes'].map(k => [k, fd.get(k)]));
+    const body = Object.fromEntries(['membership_no', 'category', 'member_no', 'in_practice', 'designation', 'name', 'email', 'mobile', 'city', 'state', 'pincode', 'photo_url', 'booth_id', 'support_status', 'notes'].map(k => [k, fd.get(k)]));
     body.opted_out = !!fd.get('opted_out');
     body.references = refs.filter(r => r.user_id);
     try {
@@ -653,7 +657,7 @@ function renderImport() {
     <div class="notice" style="margin-bottom:10px">Import booths first, then team logins (in Team), then members, then references. Re-importing updates records by membership number — vote confirmations are never overwritten.</div>
     ${box('booths', '1. Booth master', '<b>Booth No.</b> (unique), Venue, Address, City, State, PIN. Optional: Region (Delhi / Outside Delhi — worked out from City if left out), Type (booth / e-voting).',
       'Re-importing updates each booth by its Booth No.')}
-    ${box('members', '2. NIRC member list', '<b>Membership number</b>, <b>Name</b>, Email ID, Mobile number, City, State, PIN code, Booth No., Photo URL. Optional: Voting mode (e-voting), Support status, References (usernames separated by commas).',
+    ${box('members', '2. NIRC member list', '<b>Name</b>, Mobile No., <b>Membership No.</b>, Email, ACS/FCS, Member No., In Practice, State, City, Designation / Organisation / Address, PIN, Voting Mode (Physical / E-voting), Booth No., Booth Venue. Optional: Photo URL, Support Status, References (usernames separated by commas).',
       'Each member is linked to their booth by Booth No. from the booth master. Numbers not found there are listed after the import — add those booths, then import the members again.')}
     ${box('references', '3. References', '<b>Membership number</b>, <b>Reference</b> (team member\'s username or full name; several separated by commas), Relation.')}`;
   $$('button[data-type]').forEach(b => {
