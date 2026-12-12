@@ -119,6 +119,7 @@ function nav() {
   items.push(['#/account', 'Account']);
   $('#nav').innerHTML = items.map(([h, l]) => `<a href="${h}" class="${r.startsWith(h) ? 'active' : ''}">${l}</a>`).join('');
   $('#topbar').classList.remove('hidden');
+  document.body.classList.remove('auth');
   const wm = $('#watermark');
   wm.textContent = `Confidential · ${me.name}`;
   wm.classList.remove('hidden');
@@ -167,13 +168,18 @@ async function loadUsers(force) { if (!S.users || force) S.users = await api('/a
 function renderLogin() {
   $('#topbar').classList.add('hidden');
   $('#watermark').classList.add('hidden');
+  document.body.classList.add('auth');
   app.innerHTML = `<div class="login card">
-    <div class="logo"><div class="ballot">9</div><h1>Team Suman</h1><div class="muted small">CS Suman Kumar Jha · ICSI NIRC 2026</div></div>
+    <div class="logo"><img class="cand" src="/brand/suman.jpg" alt="CS Jha Suman Kumar, FCS">
+      <div class="eyebrow">NIRC Regional Council Election · ICSI 2026</div>
+      <h1>CS Jha Suman Kumar, FCS</h1>
+      <div class="tagline">Rethink. Rebuild. Lead.</div>
+      <div class="ballot-chip">Ballot No. <b>9</b> · Give your 1st Preference</div></div>
     <form id="lf" class="stack">
       <label class="field"><span>Username</span><input name="username" type="text" autocomplete="username" autocapitalize="none" required></label>
       <label class="field"><span>Password</span><input name="password" type="password" autocomplete="current-password" required></label>
       <button class="btn primary block" type="submit">Log in</button>
-      <p class="muted small">For campaign team members only. Ask the campaign admin for a login.</p>
+      <p class="muted small" style="text-align:center">Team login — for campaign team members only. Ask the campaign admin for a login.</p>
     </form></div>`;
   $('#lf').addEventListener('submit', async e => {
     e.preventDefault();

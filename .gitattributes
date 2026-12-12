@@ -3,3 +3,5 @@
 *.jpg binary
 *.ico binary
 *.xlsx binary
+*.jpeg binary
+*.woff2 binary
