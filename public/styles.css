@@ -202,3 +202,4 @@ body.auth::before {
 .pager { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; }
 .kv { display: grid; grid-template-columns: 130px 1fr; gap: 4px 10px; font-size: 14px; }
 .kv dt { color: var(--muted); } .kv dd { margin: 0; word-break: break-word; }
+@media (max-width: 420px) { .eyebrow { font-size: 10px; letter-spacing: .06em; padding: 6px 10px; } .login { margin: 3vh auto; } }
