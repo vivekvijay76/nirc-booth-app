@@ -208,8 +208,8 @@ function renderLogin() {
 }
 
 // ---------- team: my list ----------
-// My list opens on 18 Dec-only voters; if a team member has none (e.g. a Delhi booth), it falls back to all.
-const LS = { scope: 'mine', refgroup: 'referenced', vote: 'pending', support: '', q: '', polldate: '18', autoDay: true, offset: 0 };
+// My list opens on referenced voters still to vote, all polling days.
+const LS = { scope: 'mine', refgroup: 'referenced', vote: 'pending', support: '', q: '', polldate: '', autoDay: false, offset: 0 };
 async function renderList() {
   const me = S.me;
   const hasBooth = me.booths.length > 0, hasRef = me.refCount > 0;
