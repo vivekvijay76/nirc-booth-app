@@ -595,7 +595,17 @@ admin.get('/dashboard', (req, res) => {
   const recent = db.prepare(`SELECT c.created_at, c.is_primary, c.voted_mode, c.preference, m.id AS member_id, m.name AS member, u.name AS by_name, b.name AS booth
     FROM confirmations c JOIN members m ON m.id = c.member_id LEFT JOIN users u ON u.id = c.user_id LEFT JOIN booths b ON b.id = c.booth_id
     WHERE c.undone = 0 ORDER BY c.id DESC LIMIT 15`).all();
-  res.json({ headline, prefs, booths, leaderboard, mismatches, recent, at: new Date().toISOString() });
+  // Booth-wise team: who manages each booth and how many votes each of them has confirmed there.
+  const boothTeam = db.prepare(`SELECT b.id AS booth_id, b.code, b.name, b.kind,
+      (SELECT COUNT(*) FROM members x WHERE x.booth_id = b.id) AS registered,
+      (SELECT COUNT(*) FROM members x WHERE x.voted_booth_id = b.id AND x.vote_status = 'Voted') AS voted_here,
+      u.id AS user_id, u.name AS user_name, u.mobile AS user_mobile,
+      (SELECT COUNT(*) FROM confirmations c WHERE c.user_id = u.id AND c.booth_id = b.id AND c.is_primary = 1 AND c.undone = 0) AS confirmed_here,
+      (SELECT COUNT(*) FROM confirmations c WHERE c.user_id = u.id AND c.is_primary = 1 AND c.undone = 0) AS confirmed_total
+    FROM booths b LEFT JOIN booth_assignments a ON a.booth_id = b.id LEFT JOIN users u ON u.id = a.user_id
+    WHERE b.kind = 'booth' OR a.user_id IS NOT NULL
+    ORDER BY b.kind, b.id, u.name`).all();
+  res.json({ headline, prefs, booths, boothTeam, leaderboard, mismatches, recent, at: new Date().toISOString() });
 });
 
 admin.get('/events', (req, res) => {

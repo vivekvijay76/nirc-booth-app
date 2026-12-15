@@ -389,6 +389,37 @@ async function renderMember(id) {
 }
 
 // ---------- dashboard ----------
+const natural = (a, b) => String(a || '').localeCompare(String(b || ''), 'en', { numeric: true, sensitivity: 'base' });
+let BT_FILTER = '';
+function boothTeamTable(rows) {
+  const groups = new Map();
+  for (const r of rows || []) {
+    if (!groups.has(r.booth_id)) groups.set(r.booth_id, { ...r, team: [] });
+    if (r.user_id) groups.get(r.booth_id).team.push(r);
+  }
+  const f = BT_FILTER.trim().toLowerCase();
+  const list = [...groups.values()]
+    .sort((a, b) => (a.kind === b.kind ? natural(a.code || a.name, b.code || b.name) : a.kind === 'booth' ? -1 : 1))
+    .filter(g => !f || [g.code, g.name, ...g.team.map(t => t.user_name)].some(x => String(x || '').toLowerCase().includes(f)));
+  const noTeam = [...groups.values()].filter(g => g.kind === 'booth' && !g.team.length).length;
+  const body = list.map(g => {
+    const span = Math.max(1, g.team.length);
+    const byTeam = g.team.reduce((s, t) => s + n(t.confirmed_here), 0);
+    const boothCell = `<td rowspan="${span}" class="click" data-booth="${g.booth_id}"><b>${esc(g.code ? 'Booth ' + g.code : g.name)}</b>
+      <div class="small muted">${esc(g.code ? g.name.replace(/^Booth [^—]+— /, '') : '')}</div><div class="small muted">${n(g.registered)} registered</div></td>`;
+    const totalCell = `<td rowspan="${span}" class="num"><b>${n(g.voted_here)}</b>${n(g.voted_here) > byTeam ? `<div class="small muted">${n(g.voted_here) - byTeam} by others</div>` : ''}</td>`;
+    if (!g.team.length) return `<tr>${boothCell}<td colspan="3"><span class="pill pending">No team assigned</span></td>${totalCell}</tr>`;
+    return g.team.map((t, i) => `<tr>${i === 0 ? boothCell : ''}
+      <td><b>${esc(t.user_name)}</b>${t.user_mobile ? `<div class="small"><a href="tel:${esc(t.user_mobile)}">${esc(t.user_mobile)}</a></div>` : ''}</td>
+      <td class="num"><b>${n(t.confirmed_here)}</b></td><td class="num">${n(t.confirmed_total)}</td>
+      ${i === 0 ? totalCell : ''}</tr>`).join('');
+  }).join('');
+  return `<h2>Booth team <span class="small muted">· who manages each booth and votes they confirmed${noTeam ? ` · <b style="color:var(--saffron-deep)">${noTeam} booth${noTeam === 1 ? '' : 's'} without a team</b>` : ''}</span></h2>
+    <input type="search" id="bt-filter" placeholder="Filter by booth no., venue or team member" value="${esc(BT_FILTER)}" style="margin-bottom:8px">
+    <div class="card scroll"><table class="t booth-team"><thead><tr><th>Booth</th><th>Team member</th><th class="num">Confirmed at this booth</th><th class="num">All their confirmations</th><th class="num">Booth total confirmed</th></tr></thead>
+      <tbody>${body || '<tr><td colspan="5" class="muted">No booths match.</td></tr>'}</tbody></table></div>`;
+}
+
 async function renderDash() {
   app.innerHTML = '<div class="loading">Loading dashboard…</div>';
   const draw = async () => {
@@ -424,6 +455,8 @@ async function renderDash() {
       <div class="card">${prefRows.map(([p, c]) => `<div class="row small" style="margin:4px 0"><span style="width:110px">${PREF_LABEL(p)}</span>
         <div class="bar grow ${p === 1 ? 'saffron' : ''}"><i style="width:${Math.round((c / prefMax) * 100)}%"></i></div><b style="width:44px;text-align:right">${c}</b></div>`).join('')}</div>
 
+      <div id="booth-team">${boothTeamTable(d.boothTeam)}</div>
+
       <h2>Polling booths <span class="small muted">· lagging booths first</span></h2>
       <div class="card scroll"><table class="t"><thead><tr><th>Booth</th><th class="num">Committed</th><th class="num">Voted</th><th>Turnout</th><th class="num">All voted</th><th class="num">1st pref</th><th class="num">From other booths</th></tr></thead>
         <tbody>${booths.map(boothRow).join('') || '<tr><td colspan="7" class="muted">No booths yet.</td></tr>'}</tbody></table></div>
@@ -440,8 +473,18 @@ async function renderDash() {
       <h2>Latest confirmations</h2>
       <div class="card">${d.recent.map(r => `<div class="small" style="padding:4px 0;border-bottom:1px solid #f3f4f6"><a href="#/m/${r.member_id}">${esc(r.member)}</a> · ${MODE_LABEL[r.voted_mode] || ''}${r.booth ? ' (' + esc(r.booth) + ')' : ''} · ${PREF_LABEL(r.preference)} · by ${esc(r.by_name || '')}${r.is_primary ? '' : ' · second confirmation'} · <span class="muted">${fmtTime(r.created_at)}</span></div>`).join('') || '<div class="muted">No votes confirmed yet.</div>'}</div>
       <p class="small muted">Updated ${new Date(d.at).toLocaleTimeString('en-IN')}</p>`;
-    $$('tr[data-booth]').forEach(tr => { tr.onclick = () => { location.hash = `#/admin/members?booth=${tr.dataset.booth}`; }; });
-    $$('tr[data-ref]').forEach(tr => { tr.onclick = () => { location.hash = `#/admin/members?ref=${tr.dataset.ref}`; }; });
+    $$('tr[data-booth]').forEach(tr => { tr.onclick = () => { location.hash = `#/admin/members?group=&booth=${tr.dataset.booth}`; }; });
+    $$('tr[data-ref]').forEach(tr => { tr.onclick = () => { location.hash = `#/admin/members?group=&ref=u:${tr.dataset.ref}`; }; });
+    const wireBT = () => {
+      $$('#booth-team [data-booth]').forEach(td => { td.onclick = () => { location.hash = `#/admin/members?group=&booth=${td.dataset.booth}`; }; });
+      const inp = $('#bt-filter');
+      inp.oninput = () => {
+        BT_FILTER = inp.value; const pos = inp.selectionStart;
+        $('#booth-team').innerHTML = boothTeamTable(d.boothTeam); wireBT();
+        const again = $('#bt-filter'); again.focus(); again.setSelectionRange(pos, pos);
+      };
+    };
+    wireBT();
   };
   await draw();
   if (!S.es) {
@@ -462,10 +505,10 @@ const refList = m => [m.ref1, m.ref2, m.ref3].filter(Boolean).flatMap(r => Strin
 const AM = { group: 'referenced', q: '', booth: '', support: '', vote: '', ref: '', offset: 0 };
 async function renderAdminMembers() {
   const qs = query();
+  if (qs.group !== undefined) { AM.group = qs.group; AM.offset = 0; AM.ref = ''; AM.booth = ''; }
   if (qs.booth !== undefined) { AM.booth = qs.booth; AM.offset = 0; }
   if (qs.ref !== undefined) { AM.ref = qs.ref; AM.offset = 0; }
   if (qs.refname !== undefined) { AM.ref = 'n:' + qs.refname; AM.group = 'referenced'; AM.offset = 0; }
-  if (qs.group !== undefined) { AM.group = qs.group; AM.offset = 0; if (qs.group !== 'referenced') AM.ref = ''; }
   const [booths, users, refs] = await Promise.all([loadBooths(true), loadUsers(), api('/api/admin/references')]);
   const T = refs.totals || {};
   app.innerHTML = `
