@@ -178,6 +178,18 @@ app.get('/api/members/:id', auth.requireAuth, (req, res) => {
   res.json(m);
 });
 
+// Share links from Google Drive / Dropbox open a web page, not the picture: turn them into direct image links.
+function directPhotoUrl(u) {
+  const s = String(u || '').trim();
+  const drive = s.match(/drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?(?:[^#]*&)?id=)([\w-]{20,})/i);
+  if (drive) return `https://drive.google.com/thumbnail?id=${drive[1]}&sz=w400`;
+  if (/^https?:\/\/(www\.)?dropbox\.com\//i.test(s)) {
+    const t = s.replace(/([?&])dl=0\b/, '$1raw=1');
+    return /[?&](raw|dl)=1\b/.test(t) ? t : t + (t.includes('?') ? '&raw=1' : '?raw=1');
+  }
+  return s;
+}
+
 app.get('/api/photo/:id', auth.requireAuth, wrap(async (req, res) => {
   const id = Number(req.params.id);
   if (!canAccess(req.user, id)) return res.status(403).end();
@@ -193,7 +205,7 @@ app.get('/api/photo/:id', auth.requireAuth, wrap(async (req, res) => {
     return res.sendFile(file);
   }
   try {
-    const r = await fetch(m.photo_url, { signal: AbortSignal.timeout(8000), redirect: 'follow' });
+    const r = await fetch(directPhotoUrl(m.photo_url), { signal: AbortSignal.timeout(8000), redirect: 'follow' });
     const type = r.headers.get('content-type') || '';
     if (!r.ok || !type.startsWith('image/')) return res.status(404).end();
     const buf = Buffer.from(await r.arrayBuffer());

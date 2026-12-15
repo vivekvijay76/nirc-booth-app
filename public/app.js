@@ -663,7 +663,7 @@ function renderImport() {
     <div class="notice" style="margin-bottom:10px">Import booths first, then team logins (in Team), then members, then references. Re-importing updates records by membership number — vote confirmations are never overwritten.</div>
     ${box('booths', '1. Booth master', '<b>Booth No.</b> (unique), Venue, Address, City, State, PIN. Optional: Region (Delhi / Outside Delhi — worked out from City if left out), Type (booth / e-voting).',
       'Re-importing updates each booth by its Booth No.')}
-    ${box('members', '2. NIRC member list', '<b>Name</b>, Mobile No., Reference 1, Reference 2, Reference 3, <b>Membership No.</b>, Email, ACS/FCS, Member No., In Practice, State, City, PIN, Voting Mode (Physical / E-voting), Booth No., Booth Venue. Optional: Designation / Organisation / Address, Photo URL, Support Status.',
+    ${box('members', '2. NIRC member list', '<b>Name</b>, Mobile No., Reference 1, Reference 2, Reference 3, <b>Membership No.</b>, Email, ACS/FCS, Member No., In Practice, State, City, PIN, Voting Mode (Physical / E-voting), Booth No., Booth Venue, Member Photos URL. Optional: Designation / Organisation / Address, Support Status.',
       'References are matched to team logins by username, full name or mobile number, so create the team logins (Team) first. Each member is linked to their booth by Booth No. from the booth master. Numbers not found there are listed after the import — add those booths, then import the members again.')}
     ${box('references', '3. References', '<b>Membership number</b>, <b>Reference</b> (team member\'s username or full name; several separated by commas), Relation.')}`;
   $$('button[data-type]').forEach(b => {
