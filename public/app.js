@@ -195,7 +195,8 @@ function renderLogin() {
 }
 
 // ---------- team: my list ----------
-const LS = { scope: 'mine', vote: 'pending', support: '', q: '', offset: 0 };
+// My list opens on 18 Dec-only voters; if a team member has none (e.g. a Delhi booth), it falls back to all.
+const LS = { scope: 'mine', vote: 'pending', support: '', q: '', polldate: '18', autoDay: true, offset: 0 };
 async function renderList() {
   const me = S.me;
   const hasBooth = me.booths.length > 0, hasRef = me.refCount > 0;
@@ -226,7 +227,7 @@ async function renderList() {
   $('#vote').onchange = e => { LS.vote = e.target.value; LS.offset = 0; loadList(); };
   $('#support').onchange = e => { LS.support = e.target.value; LS.offset = 0; loadList(); };
   $('#polldate').value = LS.polldate || '';
-  $('#polldate').onchange = e => { LS.polldate = e.target.value; LS.offset = 0; loadList(); };
+  $('#polldate').onchange = e => { LS.polldate = e.target.value; LS.autoDay = false; LS.offset = 0; loadList(); };
   let t;
   $('#q').oninput = e => { clearTimeout(t); t = setTimeout(() => { LS.q = e.target.value; LS.offset = 0; loadList(); }, 300); };
   await loadList();
@@ -235,7 +236,14 @@ async function renderList() {
 async function loadList() {
   const p = new URLSearchParams({ scope: LS.scope, vote: LS.vote, support: LS.support, polldate: LS.polldate || '', q: LS.q, offset: LS.offset, limit: 50 });
   const d = await api('/api/members?' + p);
-  $('#summary').textContent = `${d.total} member${d.total === 1 ? '' : 's'}`;
+  if (!d.total && LS.autoDay && LS.polldate === '18' && !LS.q) {
+    LS.polldate = ''; LS.autoDay = false; LS.dayNote = true;
+    if ($('#polldate')) $('#polldate').value = '';
+    return loadList();
+  }
+  const dayTxt = { 18: ' · 18 Dec only centres', '17-18': ' · Delhi & Gurugram (17 or 18 Dec)', evoting: ' · E-voting' }[LS.polldate] || '';
+  $('#summary').textContent = `${d.total} member${d.total === 1 ? '' : 's'}${dayTxt}${LS.dayNote ? ' · none of your voters poll on 18 Dec only, so showing all' : ''}`;
+  LS.dayNote = false;
   $('#list').innerHTML = d.rows.map(memberCard).join('') || '<div class="card muted">No members match.</div>';
   $$('#list .member').forEach(el => { el.onclick = e => { if (!e.target.closest('a')) location.hash = `#/m/${el.dataset.id}`; }; });
   pager(d, off => { LS.offset = off; loadList(); });
