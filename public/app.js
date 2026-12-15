@@ -527,7 +527,8 @@ async function renderDash() {
 
 // ---------- admin: members ----------
 const refList = m => [m.ref1, m.ref2, m.ref3].filter(Boolean).flatMap(r => String(r).split(/,\s*/)).filter(Boolean);
-const AM = { group: 'referenced', q: '', booth: '', support: '', vote: '', ref: '', polldate: '', offset: 0 };
+// Members opens on referenced voters at the 18 Dec-only centres; change the filters to see others.
+const AM = { group: 'referenced', q: '', booth: '', support: '', vote: '', ref: '', polldate: '18', offset: 0 };
 async function renderAdminMembers() {
   const qs = query();
   if (qs.group !== undefined) { AM.group = qs.group; AM.offset = 0; AM.ref = ''; AM.booth = ''; AM.polldate = ''; }
@@ -573,7 +574,8 @@ async function renderAdminMembers() {
     if (AM.ref.startsWith('n:')) p.set('ref_name', AM.ref.slice(2));
     if (AM.ref.startsWith('u:')) p.set('ref_user', AM.ref.slice(2));
     const d = await api('/api/members?' + p);
-    $('#summary').textContent = `${d.total} member${d.total === 1 ? '' : 's'}${AM.group === 'others' ? ' · Others (no named reference)' : ''}`;
+    const dayTxt = { 18: ' · 18 Dec only centres', '17-18': ' · Delhi & Gurugram (17 or 18 Dec)', evoting: ' · E-voting' }[AM.polldate] || '';
+    $('#summary').textContent = `${d.total} member${d.total === 1 ? '' : 's'}${AM.group === 'others' ? ' · Others (no named reference)' : ''}${dayTxt}`;
     $('#rows').innerHTML = d.rows.map(m => `<tr class="click" data-id="${m.id}"><td>${photo(m)}</td>
       <td><b>${esc(m.name)}</b><div class="small muted">${esc(m.membership_no)} · ${esc(m.mobile || '')}</div></td>
       <td class="small">${esc(m.booth_name || '—')}</td>
