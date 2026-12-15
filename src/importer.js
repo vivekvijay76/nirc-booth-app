@@ -24,6 +24,9 @@ const MEMBER_FIELDS = {
   photo_url: ['photo', 'photourl', 'photolink', 'image', 'imageurl', 'picture'],
   voting_mode: ['votingmode', 'mode', 'evoting'],
   support_status: ['supportstatus', 'status', 'commitment'],
+  ref1: ['reference1', 'ref1', 'referencename1', 'reference1name', 'firstreference'],
+  ref2: ['reference2', 'ref2', 'referencename2', 'reference2name', 'secondreference'],
+  ref3: ['reference3', 'ref3', 'referencename3', 'reference3name', 'thirdreference'],
   references: ['references', 'reference', 'referencename', 'referencenames', 'referredby'],
 };
 
@@ -129,10 +132,20 @@ function evotingGroupFor(city) {
     .run(name, c, regionFor(c), 'evoting', 'Online e-voting').lastInsertRowid;
 }
 
+// A reference can be a team member's username, full name (with or without a leading "CS") or mobile number.
 function findUserByRef(ref) {
-  const r = String(ref || '').trim();
+  const r = String(ref || '').replace(/\s+/g, ' ').trim();
   if (!r) return null;
-  return db.prepare('SELECT id FROM users WHERE username = ? OR name = ? COLLATE NOCASE').get(r, r);
+  const byName = db.prepare(`SELECT id FROM users WHERE username = ? OR name = ? COLLATE NOCASE
+      OR REPLACE(name, 'CS ', '') = ? COLLATE NOCASE`).get(r, r, r.replace(/^CS\.?\s+/i, ''));
+  if (byName) return byName;
+  const digits = r.replace(/\D/g, '');
+  if (digits.length >= 10) {
+    const last10 = digits.slice(-10);
+    return db.prepare(`SELECT id FROM users WHERE mobile IS NOT NULL AND
+      SUBSTR(REPLACE(REPLACE(REPLACE(mobile, '+', ''), ' ', ''), '-', ''), -10) = ?`).get(last10) || null;
+  }
+  return null;
 }
 
 const SUPPORT = ['Committed', 'Leaning', 'Unknown', 'Not with us'];
@@ -187,7 +200,7 @@ function importMembers(rows) {
       let memberId;
       if (existing) { upd.run({ ...data, id: existing.id }); memberId = existing.id; stats.updated++; }
       else { memberId = ins.run(data).lastInsertRowid; stats.created++; }
-      const refs = g(r, 'references');
+      const refs = ['ref1', 'ref2', 'ref3', 'references'].map(f => g(r, f)).filter(Boolean).join(',');
       if (refs) {
         for (const ref of refs.split(/[,;/]/)) {
           const u = findUserByRef(ref);
