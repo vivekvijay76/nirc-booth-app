@@ -154,10 +154,10 @@ seedTpl.run('thankyou_whatsapp', 'en', null,
   'Dear {name}, thank you for voting today. Your support means a great deal to CS Jha Suman Kumar and the whole team. — {sender}');
 seedTpl.run('thankyou_whatsapp', 'hi', null,
   'नमस्ते {name} जी, आज मतदान करने के लिए हार्दिक धन्यवाद। आपका समर्थन CS झा सुमन कुमार और पूरी टीम के लिए बहुत मायने रखता है। — {sender}');
-seedTpl.run('reminder_email', 'en', 'A gentle reminder from CS Suman Kumar Jha\'s team',
-  'Dear {name},\n\nA gentle reminder to cast your vote at {booth}, {booth_address}.\n\nWarm regards,\n{sender}\nTeam CS Suman Kumar Jha');
+seedTpl.run('reminder_email', 'en', 'A gentle reminder from CS Jha Suman Kumar\'s team',
+  'Dear {name},\n\nA gentle reminder to cast your vote at {booth}, {booth_address}.\n\nWarm regards,\n{sender}\nTeam CS Jha Suman Kumar');
 seedTpl.run('thankyou_email', 'en', 'Thank you, {name}',
-  'Dear {name},\n\nThank you for taking the time to vote today. Your support means a great deal to CS Suman Kumar Jha and the whole team.\n\nProfession First. Always.\n\nWarm regards,\nTeam CS Suman Kumar Jha');
+  'Dear {name},\n\nThank you for taking the time to vote today. Your support means a great deal to CS Jha Suman Kumar and the whole team.\n\nProfession First. Always.\n\nWarm regards,\nTeam CS Jha Suman Kumar');
 
 function audit(userId, action, detail) {
   db.prepare('INSERT INTO audit_log (user_id, action, detail) VALUES (?,?,?)')
