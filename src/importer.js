@@ -250,13 +250,15 @@ function importBooths(rows) {
   if (!rows.length) return { error: 'The file has no data rows.' };
   const col = mapColumns(rows[0], BOOTH_FIELDS);
   if (!col.code) return { error: 'Could not find the Booth No. column.', found: Object.keys(rows[0]) };
-  const stats = { created: 0, updated: 0, skipped: 0, duplicateBoothNos: [] };
+  const stats = { created: 0, updated: 0, skipped: 0, remoteSkipped: 0, duplicateBoothNos: [] };
   const g = (r, f) => (col[f] ? String(r[col[f]] || '').trim() : '');
   const seen = new Set();
   db.transaction(() => {
     for (const r of rows) {
       const code = g(r, 'code');
       if (!code) { stats.skipped++; continue; }
+      // "Remote" is not a polling booth (no voters are registered there): leave it out.
+      if (norm(code) === 'remote' || norm(g(r, 'venue')) === 'remote') { stats.remoteSkipped++; continue; }
       if (seen.has(code.toLowerCase())) { stats.skipped++; stats.duplicateBoothNos.push(code); continue; }
       seen.add(code.toLowerCase());
       const venue = g(r, 'venue') || null;

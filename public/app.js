@@ -850,7 +850,7 @@ function renderImport() {
       try {
         const r = await api(`/api/admin/import/${type}`, { method: 'POST', body: fd });
         const parts = [`${r.rows} rows read`];
-        ['created', 'updated', 'added', 'skipped', 'duplicates', 'refsAdded', 'noBooth', 'unknownMembers'].forEach(k => { if (r[k]) parts.push(`${r[k]} ${k.replace(/([A-Z])/g, ' $1').toLowerCase()}`); });
+        ['created', 'updated', 'added', 'skipped', 'remoteSkipped', 'duplicates', 'refsAdded', 'noBooth', 'unknownMembers'].forEach(k => { if (r[k]) parts.push(`${r[k]} ${k.replace(/([A-Z])/g, ' $1').toLowerCase()}`); });
         out.innerHTML = `<div class="notice good">${esc(parts.join(' · '))}</div>${r.unknownRefs && r.unknownRefs.length ? `<p>Not matched to a team login: ${esc(r.unknownRefs.slice(0, 30).join(', '))}${r.unknownRefs.length > 30 ? '…' : ''}</p>` : ''}${r.unknownBooths && r.unknownBooths.length ? `<p>Booth No. not in the booth master (members left without a booth): ${esc(r.unknownBooths.slice(0, 30).join(', '))}${r.unknownBooths.length > 30 ? '…' : ''}</p>` : ''}${r.duplicateNos && r.duplicateNos.length ? `<p><b>Membership No. repeated in the file</b> (first row kept, repeats skipped): ${esc(r.duplicateNos.slice(0, 30).join(', '))}${r.duplicateNos.length > 30 ? '…' : ''}</p>` : ''}${r.duplicateBoothNos && r.duplicateBoothNos.length ? `<p>Repeated Booth No. in the file (later rows skipped): ${esc(r.duplicateBoothNos.slice(0, 30).join(', '))}</p>` : ''}`;
         S.booths = null; S.users = null;
       } catch (e) {
