@@ -203,4 +203,10 @@ body.auth::before {
 .kv { display: grid; grid-template-columns: 130px 1fr; gap: 4px 10px; font-size: 14px; }
 .kv dt { color: var(--muted); } .kv dd { margin: 0; word-break: break-word; }
 @media (max-width: 420px) { .eyebrow { font-size: 10px; letter-spacing: .06em; padding: 6px 10px; } .login { margin: 3vh auto; } }
-.booth-team td[rowspan] { background: #fbfcff; border-right: 1px solid var(--line); }
+.booths-t td.team-cell { min-width: 270px; }
+.booths-t td:first-child { min-width: 200px; }
+.tm a { white-space: nowrap; }
+.tm { display: flex; justify-content: space-between; gap: 10px; align-items: center; padding: 3px 0; font-size: 13px; }
+.tm + .tm { border-top: 1px dashed var(--line); }
+.tm-n { min-width: 30px; text-align: center; font-weight: 800; color: var(--royal); background: var(--blue-soft); border-radius: 999px; padding: 1px 8px; }
+.tm-n.other { color: var(--muted); background: #f1f3f8; }

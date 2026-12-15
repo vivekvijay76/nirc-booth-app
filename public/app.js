@@ -390,34 +390,47 @@ async function renderMember(id) {
 
 // ---------- dashboard ----------
 const natural = (a, b) => String(a || '').localeCompare(String(b || ''), 'en', { numeric: true, sensitivity: 'base' });
-let BT_FILTER = '';
-function boothTeamTable(rows) {
-  const groups = new Map();
-  for (const r of rows || []) {
-    if (!groups.has(r.booth_id)) groups.set(r.booth_id, { ...r, team: [] });
-    if (r.user_id) groups.get(r.booth_id).team.push(r);
+const BV = { filter: '', sort: 'number' };
+// One table per booth type: booth, its team (votes each confirmed there) and turnout.
+function boothsSection(d) {
+  const team = new Map();
+  for (const r of d.boothTeam || []) {
+    if (!team.has(r.booth_id)) team.set(r.booth_id, { voted_here: n(r.voted_here), people: [] });
+    if (r.user_id) team.get(r.booth_id).people.push(r);
   }
-  const f = BT_FILTER.trim().toLowerCase();
-  const list = [...groups.values()]
-    .sort((a, b) => (a.kind === b.kind ? natural(a.code || a.name, b.code || b.name) : a.kind === 'booth' ? -1 : 1))
-    .filter(g => !f || [g.code, g.name, ...g.team.map(t => t.user_name)].some(x => String(x || '').toLowerCase().includes(f)));
-  const noTeam = [...groups.values()].filter(g => g.kind === 'booth' && !g.team.length).length;
-  const body = list.map(g => {
-    const span = Math.max(1, g.team.length);
-    const byTeam = g.team.reduce((s, t) => s + n(t.confirmed_here), 0);
-    const boothCell = `<td rowspan="${span}" class="click" data-booth="${g.booth_id}"><b>${esc(g.code ? 'Booth ' + g.code : g.name)}</b>
-      <div class="small muted">${esc(g.code ? g.name.replace(/^Booth [^—]+— /, '') : '')}</div><div class="small muted">${n(g.registered)} registered</div></td>`;
-    const totalCell = `<td rowspan="${span}" class="num"><b>${n(g.voted_here)}</b>${n(g.voted_here) > byTeam ? `<div class="small muted">${n(g.voted_here) - byTeam} by others</div>` : ''}</td>`;
-    if (!g.team.length) return `<tr>${boothCell}<td colspan="3"><span class="pill pending">No team assigned</span></td>${totalCell}</tr>`;
-    return g.team.map((t, i) => `<tr>${i === 0 ? boothCell : ''}
-      <td><b>${esc(t.user_name)}</b>${t.user_mobile ? `<div class="small"><a href="tel:${esc(t.user_mobile)}">${esc(t.user_mobile)}</a></div>` : ''}</td>
-      <td class="num"><b>${n(t.confirmed_here)}</b></td><td class="num">${n(t.confirmed_total)}</td>
-      ${i === 0 ? totalCell : ''}</tr>`).join('');
-  }).join('');
-  return `<h2>Booth team <span class="small muted">· who manages each booth and votes they confirmed${noTeam ? ` · <b style="color:var(--saffron-deep)">${noTeam} booth${noTeam === 1 ? '' : 's'} without a team</b>` : ''}</span></h2>
-    <input type="search" id="bt-filter" placeholder="Filter by booth no., venue or team member" value="${esc(BT_FILTER)}" style="margin-bottom:8px">
-    <div class="card scroll"><table class="t booth-team"><thead><tr><th>Booth</th><th>Team member</th><th class="num">Confirmed at this booth</th><th class="num">All their confirmations</th><th class="num">Booth total confirmed</th></tr></thead>
-      <tbody>${body || '<tr><td colspan="5" class="muted">No booths match.</td></tr>'}</tbody></table></div>`;
+  const f = BV.filter.trim().toLowerCase();
+  const match = b => !f || [b.name, b.team, b.address].some(x => String(x || '').toLowerCase().includes(f));
+  const lag = b => pct(b.committed_voted, b.committed);
+  const sortFn = BV.sort === 'lagging' ? (a, b) => lag(a) - lag(b) || natural(a.name, b.name) : (a, b) => natural(a.name, b.name);
+  const row = b => {
+    const t = team.get(b.id) || { voted_here: 0, people: [] };
+    const byTeam = t.people.reduce((s, p) => s + n(p.confirmed_here), 0);
+    const people = t.people.length
+      ? t.people.map(p => `<div class="tm"><span><b>${esc(p.user_name)}</b>${p.user_mobile ? ` · <a href="tel:${esc(p.user_mobile)}">${esc(p.user_mobile)}</a>` : ''}</span>
+          <span class="tm-n" title="Votes confirmed at this booth">${n(p.confirmed_here)}</span></div>`).join('')
+        + (t.voted_here > byTeam ? `<div class="tm muted"><span>Confirmed by others</span><span class="tm-n other">${t.voted_here - byTeam}</span></div>` : '')
+      : `<span class="pill pending">No team assigned</span>`;
+    return `<tr>
+      <td class="click" data-booth="${b.id}"><b>${esc(b.name)}</b>${b.address && b.kind === 'booth' ? `<div class="small muted">${esc(b.address)}</div>` : ''}<div class="small muted">${n(b.members)} registered</div></td>
+      <td class="team-cell">${people}</td>
+      <td class="num"><b>${t.voted_here}</b></td>
+      <td class="num">${n(b.committed)}</td><td class="num">${n(b.committed_voted)}</td>
+      <td style="width:110px"><div class="bar"><i style="width:${lag(b)}%"></i></div><div class="small muted">${lag(b)}%</div></td>
+      <td class="num">${n(b.voted)}</td><td class="num">${n(b.first_pref)}</td></tr>`;
+  };
+  const head = first => `<thead><tr><th>${first}</th><th>Team · votes confirmed here</th><th class="num">Confirmed at booth</th><th class="num">Committed</th><th class="num">Committed voted</th><th>Turnout</th><th class="num">Members voted</th><th class="num">1st pref</th></tr></thead>`;
+  const booths = d.booths.filter(b => b.kind === 'booth').filter(match).sort(sortFn);
+  const ev = d.booths.filter(b => b.kind === 'evoting' && (n(b.members) || (team.get(b.id) || { people: [] }).people.length)).filter(match).sort(sortFn);
+  const noTeam = d.booths.filter(b => b.kind === 'booth' && !((team.get(b.id) || { people: [] }).people.length)).length;
+  return `<div class="row" style="margin:18px 0 8px"><h2 class="grow" style="margin:0">Polling booths
+      ${noTeam ? `<span class="small" style="color:var(--saffron-deep)">· ${noTeam} without a team</span>` : ''}</h2>
+      <div class="tabs" style="margin:0"><button class="tab ${BV.sort === 'number' ? 'on' : ''}" data-sort="number">By booth no.</button><button class="tab ${BV.sort === 'lagging' ? 'on' : ''}" data-sort="lagging">Lagging first</button></div></div>
+    <input type="search" id="bv-filter" placeholder="Filter by booth no., venue or team member" value="${esc(BV.filter)}" style="margin-bottom:8px">
+    <div class="card scroll"><table class="t booths-t">${head('Booth')}
+      <tbody>${booths.map(row).join('') || '<tr><td colspan="8" class="muted">No booths match.</td></tr>'}</tbody></table></div>
+    ${ev.length ? `<h2>E-voting cities</h2>
+    <div class="card scroll"><table class="t booths-t">${head('City')}<tbody>${ev.map(row).join('')}</tbody></table></div>` : ''}
+    <p class="small muted">"Confirmed at booth" counts votes cast at that booth; "Members voted" counts members registered there who voted anywhere.</p>`;
 }
 
 async function renderDash() {
@@ -426,17 +439,9 @@ async function renderDash() {
     const d = await api('/api/admin/dashboard');
     if (!location.hash.startsWith('#/dash')) return;
     const h = d.headline;
-    const booths = d.booths.filter(b => b.kind === 'booth' && n(b.members));
-    const ev = d.booths.filter(b => b.kind === 'evoting' && n(b.members));
     const prefMap = Object.fromEntries(d.prefs.map(p => [p.preference, p.n]));
     const prefRows = [1, 2, 3, 4, 5, 0, -1].map(p => [p, n(prefMap[p])]);
     const prefMax = Math.max(1, ...prefRows.map(r => r[1]));
-    const boothRow = b => `<tr class="click" data-booth="${b.id}">
-      <td><b>${esc(b.name)}</b>${b.address && b.kind === 'booth' ? `<div class="small muted">${esc(b.address)}</div>` : ''}<div class="small muted">${esc(b.team || 'No team assigned')}</div></td>
-      <td class="num">${n(b.committed)}</td><td class="num">${n(b.committed_voted)}</td>
-      <td style="width:110px"><div class="bar"><i style="width:${pct(b.committed_voted, b.committed)}%"></i></div><div class="small muted">${pct(b.committed_voted, b.committed)}%</div></td>
-      <td class="num">${n(b.voted)}</td><td class="num">${n(b.first_pref)}</td>
-      ${b.kind === 'booth' ? `<td class="num">${n(b.cast_here_from_elsewhere)}</td>` : ''}</tr>`;
     app.innerHTML = `
       <div class="row"><h1 class="grow">Live dashboard</h1><span class="live ${S.es && S.es.readyState === 1 ? '' : 'off'}" id="live">${S.es && S.es.readyState === 1 ? 'Live' : 'Connecting'}</span></div>
       <div class="kpis">
@@ -455,15 +460,7 @@ async function renderDash() {
       <div class="card">${prefRows.map(([p, c]) => `<div class="row small" style="margin:4px 0"><span style="width:110px">${PREF_LABEL(p)}</span>
         <div class="bar grow ${p === 1 ? 'saffron' : ''}"><i style="width:${Math.round((c / prefMax) * 100)}%"></i></div><b style="width:44px;text-align:right">${c}</b></div>`).join('')}</div>
 
-      <div id="booth-team">${boothTeamTable(d.boothTeam)}</div>
-
-      <h2>Polling booths <span class="small muted">· lagging booths first</span></h2>
-      <div class="card scroll"><table class="t"><thead><tr><th>Booth</th><th class="num">Committed</th><th class="num">Voted</th><th>Turnout</th><th class="num">All voted</th><th class="num">1st pref</th><th class="num">From other booths</th></tr></thead>
-        <tbody>${booths.map(boothRow).join('') || '<tr><td colspan="7" class="muted">No booths yet.</td></tr>'}</tbody></table></div>
-
-      ${ev.length ? `<h2>E-voting cities</h2>
-      <div class="card scroll"><table class="t"><thead><tr><th>City (coordinator)</th><th class="num">Committed</th><th class="num">Voted</th><th>Turnout</th><th class="num">All voted</th><th class="num">1st pref</th></tr></thead>
-        <tbody>${ev.map(boothRow).join('')}</tbody></table></div>` : ''}
+      <div id="booths-sec">${boothsSection(d)}</div>
 
       <h2>Reference leaderboard</h2>
       <div class="card scroll"><table class="t"><thead><tr><th>Core team member</th><th class="num">Target</th><th class="num">Tagged</th><th class="num">Voted</th><th class="num">1st pref</th><th>Of target</th></tr></thead>
@@ -473,18 +470,18 @@ async function renderDash() {
       <h2>Latest confirmations</h2>
       <div class="card">${d.recent.map(r => `<div class="small" style="padding:4px 0;border-bottom:1px solid #f3f4f6"><a href="#/m/${r.member_id}">${esc(r.member)}</a> · ${MODE_LABEL[r.voted_mode] || ''}${r.booth ? ' (' + esc(r.booth) + ')' : ''} · ${PREF_LABEL(r.preference)} · by ${esc(r.by_name || '')}${r.is_primary ? '' : ' · second confirmation'} · <span class="muted">${fmtTime(r.created_at)}</span></div>`).join('') || '<div class="muted">No votes confirmed yet.</div>'}</div>
       <p class="small muted">Updated ${new Date(d.at).toLocaleTimeString('en-IN')}</p>`;
-    $$('tr[data-booth]').forEach(tr => { tr.onclick = () => { location.hash = `#/admin/members?group=&booth=${tr.dataset.booth}`; }; });
     $$('tr[data-ref]').forEach(tr => { tr.onclick = () => { location.hash = `#/admin/members?group=&ref=u:${tr.dataset.ref}`; }; });
-    const wireBT = () => {
-      $$('#booth-team [data-booth]').forEach(td => { td.onclick = () => { location.hash = `#/admin/members?group=&booth=${td.dataset.booth}`; }; });
-      const inp = $('#bt-filter');
+    const wireBooths = () => {
+      $$('#booths-sec [data-booth]').forEach(td => { td.onclick = () => { location.hash = `#/admin/members?group=&booth=${td.dataset.booth}`; }; });
+      $$('#booths-sec [data-sort]').forEach(bt => { bt.onclick = () => { BV.sort = bt.dataset.sort; $('#booths-sec').innerHTML = boothsSection(d); wireBooths(); }; });
+      const inp = $('#bv-filter');
       inp.oninput = () => {
-        BT_FILTER = inp.value; const pos = inp.selectionStart;
-        $('#booth-team').innerHTML = boothTeamTable(d.boothTeam); wireBT();
-        const again = $('#bt-filter'); again.focus(); again.setSelectionRange(pos, pos);
+        BV.filter = inp.value; const pos = inp.selectionStart;
+        $('#booths-sec').innerHTML = boothsSection(d); wireBooths();
+        const again = $('#bv-filter'); again.focus(); again.setSelectionRange(pos, pos);
       };
     };
-    wireBT();
+    wireBooths();
   };
   await draw();
   if (!S.es) {
