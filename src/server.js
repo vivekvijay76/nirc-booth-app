@@ -591,7 +591,7 @@ admin.get('/dashboard', (req, res) => {
       COUNT(m.id) AS tagged,
       SUM(m.vote_status = 'Voted') AS voted,
       SUM(m.preference = 1) AS first_pref
-    FROM users u JOIN member_references r ON r.user_id = u.id JOIN members m ON m.id = r.member_id
+    FROM users u JOIN member_references r ON r.user_id = u.id JOIN members m ON m.id = r.member_id AND ${HAS_REF}
     GROUP BY u.id ORDER BY voted DESC, tagged DESC`).all();
   const mismatches = one(`SELECT COUNT(DISTINCT c.member_id) AS n FROM confirmations c JOIN members m ON m.id = c.member_id
     WHERE c.undone = 0 AND c.is_primary = 0 AND c.preference IS NOT NULL AND m.preference IS NOT NULL AND c.preference != m.preference`).n;

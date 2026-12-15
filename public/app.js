@@ -463,7 +463,7 @@ async function renderDash() {
 
       <div id="booths-sec">${boothsSection(d)}</div>
 
-      <h2>Reference leaderboard</h2>
+      <h2>Reference leaderboard <span class="small muted">· referenced voters</span></h2>
       <div class="card scroll"><table class="t"><thead><tr><th>Core team member</th><th class="num">Target</th><th class="num">Tagged</th><th class="num">Voted</th><th class="num">1st pref</th><th>Of target</th></tr></thead>
         <tbody>${d.leaderboard.map(l => `<tr class="click" data-ref="${l.id}"><td>${esc(l.name)}</td><td class="num">${n(l.target) || '—'}</td><td class="num">${n(l.tagged)}</td><td class="num">${n(l.voted)}</td><td class="num">${n(l.first_pref)}</td>
           <td style="width:110px">${l.target ? `<div class="bar saffron"><i style="width:${Math.min(100, pct(l.voted, l.target))}%"></i></div><div class="small muted">${pct(l.voted, l.target)}%</div>` : ''}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">No references tagged yet.</td></tr>'}</tbody></table></div>
