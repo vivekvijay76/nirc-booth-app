@@ -573,8 +573,8 @@ admin.get('/dashboard', (req, res) => {
       COUNT(*) AS referenced,
       SUM(vote_status = 'Voted') AS referenced_voted
     FROM members m WHERE ${HAS_REF}`);
-  const prefs = db.prepare(`SELECT COALESCE(preference, -1) AS preference, COUNT(*) AS n FROM members
-    WHERE vote_status = 'Voted' GROUP BY 1 ORDER BY 1`).all();
+  const prefs = db.prepare(`SELECT COALESCE(preference, -1) AS preference, COUNT(*) AS n FROM members m
+    WHERE vote_status = 'Voted' AND ${HAS_REF} GROUP BY 1 ORDER BY 1`).all();
   const booths = db.prepare(`SELECT b.id, b.name, b.address, b.region, b.kind,
       (SELECT group_concat(u.name, ', ') FROM booth_assignments a JOIN users u ON u.id = a.user_id WHERE a.booth_id = b.id) AS team,
       COUNT(m.id) AS members,

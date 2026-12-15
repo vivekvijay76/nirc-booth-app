@@ -457,7 +457,7 @@ async function renderDash() {
       </div>
       ${d.mismatches ? `<div class="notice" style="margin-top:10px">${d.mismatches} member(s) have conflicting preference confirmations. Open them from Members to check.</div>` : ''}
 
-      <h2>Preference given to Suman</h2>
+      <h2>Preference given to Suman <span class="small muted">· referenced voters</span></h2>
       <div class="card">${prefRows.map(([p, c]) => `<div class="row small" style="margin:4px 0"><span style="width:110px">${PREF_LABEL(p)}</span>
         <div class="bar grow ${p === 1 ? 'saffron' : ''}"><i style="width:${Math.round((c / prefMax) * 100)}%"></i></div><b style="width:44px;text-align:right">${c}</b></div>`).join('')}</div>
 
