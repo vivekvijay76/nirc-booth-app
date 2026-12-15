@@ -411,7 +411,7 @@ function boothsSection(d) {
         + (t.voted_here > byTeam ? `<div class="tm muted"><span>Confirmed by others</span><span class="tm-n other">${t.voted_here - byTeam}</span></div>` : '')
       : `<span class="pill pending">No team assigned</span>`;
     return `<tr>
-      <td class="click" data-booth="${b.id}"><b>${esc(b.name)}</b>${b.address && b.kind === 'booth' ? `<div class="small muted">${esc(b.address)}</div>` : ''}<div class="small muted">${n(b.members)} registered</div></td>
+      <td class="click" data-booth="${b.id}"><b>${esc(b.name)}</b>${b.address && b.kind === 'booth' ? `<div class="small muted">${esc(b.address)}</div>` : ''}<div class="small muted">${n(b.referenced)} referenced voters</div></td>
       <td class="team-cell">${people}</td>
       <td class="num"><b>${t.voted_here}</b></td>
       <td class="num">${n(b.committed)}</td><td class="num">${n(b.committed_voted)}</td>
@@ -472,7 +472,7 @@ async function renderDash() {
       <p class="small muted">Updated ${new Date(d.at).toLocaleTimeString('en-IN')}</p>`;
     $$('tr[data-ref]').forEach(tr => { tr.onclick = () => { location.hash = `#/admin/members?group=&ref=u:${tr.dataset.ref}`; }; });
     const wireBooths = () => {
-      $$('#booths-sec [data-booth]').forEach(td => { td.onclick = () => { location.hash = `#/admin/members?group=&booth=${td.dataset.booth}`; }; });
+      $$('#booths-sec [data-booth]').forEach(td => { td.onclick = () => { location.hash = `#/admin/members?group=referenced&booth=${td.dataset.booth}`; }; });
       $$('#booths-sec [data-sort]').forEach(bt => { bt.onclick = () => { BV.sort = bt.dataset.sort; $('#booths-sec').innerHTML = boothsSection(d); wireBooths(); }; });
       const inp = $('#bv-filter');
       inp.oninput = () => {

@@ -577,6 +577,7 @@ admin.get('/dashboard', (req, res) => {
   const booths = db.prepare(`SELECT b.id, b.name, b.address, b.region, b.kind,
       (SELECT group_concat(u.name, ', ') FROM booth_assignments a JOIN users u ON u.id = a.user_id WHERE a.booth_id = b.id) AS team,
       COUNT(m.id) AS members,
+      SUM(${HAS_REF}) AS referenced,
       SUM(m.support_status = 'Committed') AS committed,
       SUM(m.support_status = 'Committed' AND m.vote_status = 'Voted') AS committed_voted,
       SUM(m.vote_status = 'Voted') AS voted,
