@@ -406,8 +406,18 @@ async function renderMember(id) {
 
 // ---------- dashboard ----------
 const natural = (a, b) => String(a || '').localeCompare(String(b || ''), 'en', { numeric: true, sensitivity: 'base' });
-const BV = { filter: '', sort: 'number', evPage: 0 };
+const BV = { filter: '', sort: 'number', day: '18', page: 0, evPage: 0 };
 const EV_PAGE = 10;
+// Previous / Next under a table; key says which page counter it moves (page or evPage).
+function pageBar(key, total) {
+  const pages = Math.ceil(total / EV_PAGE);
+  BV[key] = Math.max(0, Math.min(BV[key], pages - 1));
+  const from = BV[key] * EV_PAGE, to = Math.min(from + EV_PAGE, total);
+  const bar = pages > 1 ? `<div class="pager"><button class="btn small" data-pg="${key}" data-to="${BV[key] - 1}" ${BV[key] === 0 ? 'disabled' : ''}>← Previous</button>
+      <span class="small muted">${from + 1}–${to} of ${total} · page ${BV[key] + 1} of ${pages}</span>
+      <button class="btn small" data-pg="${key}" data-to="${BV[key] + 1}" ${BV[key] >= pages - 1 ? 'disabled' : ''}>Next →</button></div>` : '';
+  return { from, to, bar };
+}
 // One table per booth type: booth, its team (votes each confirmed there) and turnout.
 function boothsSection(d) {
   const team = new Map();
@@ -436,24 +446,28 @@ function boothsSection(d) {
       <td class="num">${n(b.voted)}</td><td class="num">${n(b.first_pref)}</td></tr>`;
   };
   const head = first => `<thead><tr><th>${first}</th><th>Team · votes confirmed here</th><th class="num">Confirmed at booth</th><th class="num">Committed</th><th class="num">Committed voted</th><th>Turnout</th><th class="num">Members voted</th><th class="num">1st pref</th></tr></thead>`;
-  const booths = d.booths.filter(b => b.kind === 'booth').filter(match).sort(sortFn);
+  const allBooths = d.booths.filter(b => b.kind === 'booth');
+  const dayCount = k => allBooths.filter(b => !k || b.poll_day === k).length;
+  const booths = allBooths.filter(b => !BV.day || b.poll_day === BV.day).filter(match).sort(sortFn);
+  const bp = pageBar('page', booths.length);
   const ev = d.booths.filter(b => b.kind === 'evoting' && (n(b.members) || (team.get(b.id) || { people: [] }).people.length)).filter(match).sort(sortFn);
-  const noTeam = d.booths.filter(b => b.kind === 'booth' && !((team.get(b.id) || { people: [] }).people.length)).length;
+  const noTeam = allBooths.filter(b => (!BV.day || b.poll_day === BV.day) && !((team.get(b.id) || { people: [] }).people.length)).length;
   return `<div class="row" style="margin:18px 0 8px"><h2 class="grow" style="margin:0">Polling booths <span class="small muted">· referenced voters</span>
       ${noTeam ? `<span class="small" style="color:var(--saffron-deep)">· ${noTeam} without a team</span>` : ''}</h2>
       <div class="tabs" style="margin:0"><button class="tab ${BV.sort === 'number' ? 'on' : ''}" data-sort="number">By booth no.</button><button class="tab ${BV.sort === 'lagging' ? 'on' : ''}" data-sort="lagging">Lagging first</button></div></div>
+    <div class="tabs" id="bv-day">
+      <button class="tab ${BV.day === '18' ? 'on' : ''}" data-day="18">18 Dec only <b>${dayCount('18')}</b></button>
+      <button class="tab ${BV.day === '17-18' ? 'on' : ''}" data-day="17-18">17 &amp; 18 Dec <b>${dayCount('17-18')}</b></button>
+      <button class="tab ${BV.day === '' ? 'on' : ''}" data-day="">All <b>${dayCount('')}</b></button></div>
     <input type="search" id="bv-filter" placeholder="Filter by booth no., venue or team member" value="${esc(BV.filter)}" style="margin-bottom:8px">
     <div class="card scroll"><table class="t booths-t">${head('Booth')}
-      <tbody>${booths.map(row).join('') || '<tr><td colspan="8" class="muted">No booths match.</td></tr>'}</tbody></table></div>
+      <tbody>${booths.slice(bp.from, bp.to).map(row).join('') || '<tr><td colspan="8" class="muted">No booths match.</td></tr>'}</tbody></table></div>
+    ${bp.bar}
     ${ev.length ? (() => {
-      const pages = Math.ceil(ev.length / EV_PAGE);
-      BV.evPage = Math.min(BV.evPage, pages - 1);
-      const from = BV.evPage * EV_PAGE, to = Math.min(from + EV_PAGE, ev.length);
+      const ep = pageBar('evPage', ev.length);
       return `<h2>E-voting cities <span class="small muted">· ${ev.length} cities</span></h2>
-    <div class="card scroll"><table class="t booths-t">${head('City')}<tbody>${ev.slice(from, to).map(row).join('')}</tbody></table></div>
-    ${pages > 1 ? `<div class="pager"><button class="btn small" data-evpage="${BV.evPage - 1}" ${BV.evPage === 0 ? 'disabled' : ''}>← Previous</button>
-      <span class="small muted">${from + 1}–${to} of ${ev.length} · page ${BV.evPage + 1} of ${pages}</span>
-      <button class="btn small" data-evpage="${BV.evPage + 1}" ${BV.evPage >= pages - 1 ? 'disabled' : ''}>Next →</button></div>` : ''}`;
+    <div class="card scroll"><table class="t booths-t">${head('City')}<tbody>${ev.slice(ep.from, ep.to).map(row).join('')}</tbody></table></div>
+    ${ep.bar}`;
     })() : ''}
     <p class="small muted">All figures count referenced voters only ("Others" are left out). "Confirmed at booth" counts votes cast at that booth; "Members voted" counts referenced members registered there who voted anywhere.</p>`;
 }
@@ -518,11 +532,13 @@ async function renderDash() {
     $$('tr[data-ref]').forEach(tr => { tr.onclick = () => { location.hash = `#/admin/members?group=&ref=u:${tr.dataset.ref}`; }; });
     const wireBooths = () => {
       $$('#booths-sec [data-booth]').forEach(td => { td.onclick = () => { location.hash = `#/admin/members?group=referenced&booth=${td.dataset.booth}`; }; });
-      $$('#booths-sec [data-sort]').forEach(bt => { bt.onclick = () => { BV.sort = bt.dataset.sort; BV.evPage = 0; $('#booths-sec').innerHTML = boothsSection(d); wireBooths(); }; });
-      $$('#booths-sec [data-evpage]').forEach(bt => { bt.onclick = () => { BV.evPage = Number(bt.dataset.evpage); $('#booths-sec').innerHTML = boothsSection(d); wireBooths(); }; });
+      const redraw = () => { $('#booths-sec').innerHTML = boothsSection(d); wireBooths(); };
+      $$('#booths-sec [data-sort]').forEach(bt => { bt.onclick = () => { BV.sort = bt.dataset.sort; BV.page = 0; BV.evPage = 0; redraw(); }; });
+      $$('#booths-sec [data-day]').forEach(bt => { bt.onclick = () => { BV.day = bt.dataset.day; BV.page = 0; redraw(); }; });
+      $$('#booths-sec [data-pg]').forEach(bt => { bt.onclick = () => { BV[bt.dataset.pg] = Number(bt.dataset.to); redraw(); }; });
       const inp = $('#bv-filter');
       inp.oninput = () => {
-        BV.filter = inp.value; BV.evPage = 0; const pos = inp.selectionStart;
+        BV.filter = inp.value; BV.page = 0; BV.evPage = 0; const pos = inp.selectionStart;
         $('#booths-sec').innerHTML = boothsSection(d); wireBooths();
         const again = $('#bv-filter'); again.focus(); again.setSelectionRange(pos, pos);
       };
