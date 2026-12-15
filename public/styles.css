@@ -214,3 +214,7 @@ body.auth::before {
 .pill.day1718 { background: var(--blue-soft); color: var(--royal); }
 .dayc.accent { border-top: 4px solid var(--saffron); }
 .dayc-pct { font-size: 24px; color: var(--royal); }
+img.photo { cursor: zoom-in; }
+.photo-view { text-align: center; }
+.photo-view img { display: block; margin: 0 auto; height: min(60vh, 380px); width: auto; max-width: 100%; object-fit: contain; border-radius: 16px; background: var(--blue-soft); }
+.photo-view .row { text-align: left; }

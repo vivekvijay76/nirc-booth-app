@@ -49,8 +49,21 @@ document.addEventListener('error', e => {
   }
 }, true);
 
+// Tap a member photo to see it large (without opening the member behind it).
+document.addEventListener('click', e => {
+  const img = e.target.closest && e.target.closest('img.photo');
+  if (!img) return;
+  e.preventDefault(); e.stopPropagation();
+  modal(`<div class="photo-view">
+      <img src="${img.getAttribute('src')}" alt="${esc(img.alt)}">
+      <div class="row" style="margin-top:12px"><div class="grow"><b>${esc(img.dataset.name || '')}</b><div class="small muted">${esc(img.dataset.no || '')}</div></div>
+        <button type="button" class="btn small" data-close>Close</button></div></div>`);
+}, true);
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#modal').classList.contains('hidden')) closeModal(); });
+
 const photo = (m, big) => m.has_photo
-  ? `<img class="photo${big ? ' big' : ''}" src="/api/photo/${m.id}" alt="" loading="lazy" data-ini="${esc(initials(m.name))}">`
+  ? `<img class="photo${big ? ' big' : ''}" src="/api/photo/${m.id}" alt="Photo of ${esc(m.name)}" title="Tap to enlarge" loading="lazy"
+      data-ini="${esc(initials(m.name))}" data-name="${esc(m.name)}" data-no="${esc(m.membership_no || '')}">`
   : `<div class="initials${big ? ' big' : ''}">${esc(initials(m.name))}</div>`;
 
 // ---------- message templates & contact links ----------
