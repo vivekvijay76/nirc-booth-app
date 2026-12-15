@@ -578,8 +578,8 @@ async function renderDash() {
 
 // ---------- admin: members ----------
 const refList = m => [m.ref1, m.ref2, m.ref3].filter(Boolean).flatMap(r => String(r).split(/,\s*/)).filter(Boolean);
-// Members opens on referenced voters at the 18 Dec-only centres; change the filters to see others.
-const AM = { group: 'referenced', q: '', booth: '', support: '', vote: '', ref: '', polldate: '18', offset: 0 };
+// Members opens on referenced voters, all polling days; change the filters to narrow it.
+const AM = { group: 'referenced', q: '', booth: '', support: '', vote: '', ref: '', polldate: '', offset: 0 };
 async function renderAdminMembers() {
   const qs = query();
   if (qs.group !== undefined) { AM.group = qs.group; AM.offset = 0; AM.ref = ''; AM.booth = ''; AM.polldate = ''; }
