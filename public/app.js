@@ -209,7 +209,7 @@ function renderLogin() {
 
 // ---------- team: my list ----------
 // My list opens on 18 Dec-only voters; if a team member has none (e.g. a Delhi booth), it falls back to all.
-const LS = { scope: 'mine', vote: 'pending', support: '', q: '', polldate: '18', autoDay: true, offset: 0 };
+const LS = { scope: 'mine', refgroup: 'referenced', vote: 'pending', support: '', q: '', polldate: '18', autoDay: true, offset: 0 };
 async function renderList() {
   const me = S.me;
   const hasBooth = me.booths.length > 0, hasRef = me.refCount > 0;
@@ -227,6 +227,7 @@ async function renderList() {
       <input type="search" id="q" placeholder="Search name, membership no, mobile" value="${esc(LS.q)}">
       <select id="vote"><option value="pending">Not voted</option><option value="voted">Voted</option><option value="">All</option></select>
       <select id="support"><option value="">Any support</option><option>Committed</option><option>Leaning</option><option>Unknown</option><option>Not with us</option></select>
+      <select id="refgroup" style="grid-column:1/-1"><option value="referenced">Referenced voters only</option><option value="others">Others (no reference)</option><option value="">All voters</option></select>
       <select id="polldate" style="grid-column:1/-1">${POLL_OPTS}</select>
     </div>
     <div id="summary" class="small muted"></div>
@@ -241,13 +242,15 @@ async function renderList() {
   $('#support').onchange = e => { LS.support = e.target.value; LS.offset = 0; loadList(); };
   $('#polldate').value = LS.polldate || '';
   $('#polldate').onchange = e => { LS.polldate = e.target.value; LS.autoDay = false; LS.offset = 0; loadList(); };
+  $('#refgroup').value = LS.refgroup;
+  $('#refgroup').onchange = e => { LS.refgroup = e.target.value; LS.offset = 0; loadList(); };
   let t;
   $('#q').oninput = e => { clearTimeout(t); t = setTimeout(() => { LS.q = e.target.value; LS.offset = 0; loadList(); }, 300); };
   await loadList();
 }
 
 async function loadList() {
-  const p = new URLSearchParams({ scope: LS.scope, vote: LS.vote, support: LS.support, polldate: LS.polldate || '', q: LS.q, offset: LS.offset, limit: 50 });
+  const p = new URLSearchParams({ scope: LS.scope, refgroup: LS.refgroup, vote: LS.vote, support: LS.support, polldate: LS.polldate || '', q: LS.q, offset: LS.offset, limit: 50 });
   const d = await api('/api/members?' + p);
   if (!d.total && LS.autoDay && LS.polldate === '18' && !LS.q) {
     LS.polldate = ''; LS.autoDay = false; LS.dayNote = true;
@@ -255,7 +258,8 @@ async function loadList() {
     return loadList();
   }
   const dayTxt = { 18: ' · 18 Dec only centres', '17-18': ' · Delhi & Gurugram (17 or 18 Dec)', evoting: ' · E-voting' }[LS.polldate] || '';
-  $('#summary').textContent = `${d.total} member${d.total === 1 ? '' : 's'}${dayTxt}${LS.dayNote ? ' · none of your voters poll on 18 Dec only, so showing all' : ''}`;
+  const grpTxt = { referenced: ' · referenced voters', others: ' · Others (no reference)' }[LS.refgroup] || '';
+  $('#summary').textContent = `${d.total} member${d.total === 1 ? '' : 's'}${grpTxt}${dayTxt}${LS.dayNote ? ' · none of your voters poll on 18 Dec only, so showing all' : ''}`;
   LS.dayNote = false;
   $('#list').innerHTML = d.rows.map(memberCard).join('') || '<div class="card muted">No members match.</div>';
   $$('#list .member').forEach(el => { el.onclick = e => { if (!e.target.closest('a')) location.hash = `#/m/${el.dataset.id}`; }; });
