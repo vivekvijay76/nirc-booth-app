@@ -6,7 +6,7 @@ const crypto = require('crypto');
 const express = require('express');
 const helmet = require('helmet');
 const multer = require('multer');
-const { db, audit, DATA_DIR, HAS_REF } = require('./db');
+const { db, audit, DATA_DIR, HAS_REF, hasRef } = require('./db');
 const auth = require('./auth');
 const importer = require('./importer');
 const { sendMail, mailEnabled } = require('./mail');
@@ -582,8 +582,8 @@ admin.get('/dashboard', (req, res) => {
       SUM(m.support_status = 'Committed' AND m.vote_status = 'Voted') AS committed_voted,
       SUM(m.vote_status = 'Voted') AS voted,
       SUM(m.preference = 1) AS first_pref,
-      (SELECT COUNT(*) FROM members x WHERE x.voted_booth_id = b.id AND x.voted_mode = 'other') AS cast_here_from_elsewhere
-    FROM booths b LEFT JOIN members m ON m.booth_id = b.id
+      (SELECT COUNT(*) FROM members x WHERE x.voted_booth_id = b.id AND x.voted_mode = 'other' AND ${hasRef('x')}) AS cast_here_from_elsewhere
+    FROM booths b LEFT JOIN members m ON m.booth_id = b.id AND ${HAS_REF}
     GROUP BY b.id ORDER BY b.kind, (CAST(SUM(m.support_status = 'Committed' AND m.vote_status = 'Voted') AS REAL) / MAX(SUM(m.support_status = 'Committed'), 1)), b.name`).all();
   const leaderboard = db.prepare(`SELECT u.id, u.name, u.target,
       COUNT(m.id) AS tagged,
@@ -598,11 +598,13 @@ admin.get('/dashboard', (req, res) => {
     WHERE c.undone = 0 ORDER BY c.id DESC LIMIT 15`).all();
   // Booth-wise team: who manages each booth and how many votes each of them has confirmed there.
   const boothTeam = db.prepare(`SELECT b.id AS booth_id, b.code, b.name, b.kind,
-      (SELECT COUNT(*) FROM members x WHERE x.booth_id = b.id) AS registered,
-      (SELECT COUNT(*) FROM members x WHERE x.voted_booth_id = b.id AND x.vote_status = 'Voted') AS voted_here,
+      (SELECT COUNT(*) FROM members x WHERE x.booth_id = b.id AND ${hasRef('x')}) AS registered,
+      (SELECT COUNT(*) FROM members x WHERE x.voted_booth_id = b.id AND x.vote_status = 'Voted' AND ${hasRef('x')}) AS voted_here,
       u.id AS user_id, u.name AS user_name, u.mobile AS user_mobile,
-      (SELECT COUNT(*) FROM confirmations c WHERE c.user_id = u.id AND c.booth_id = b.id AND c.is_primary = 1 AND c.undone = 0) AS confirmed_here,
-      (SELECT COUNT(*) FROM confirmations c WHERE c.user_id = u.id AND c.is_primary = 1 AND c.undone = 0) AS confirmed_total
+      (SELECT COUNT(*) FROM confirmations c JOIN members x ON x.id = c.member_id
+        WHERE c.user_id = u.id AND c.booth_id = b.id AND c.is_primary = 1 AND c.undone = 0 AND ${hasRef('x')}) AS confirmed_here,
+      (SELECT COUNT(*) FROM confirmations c JOIN members x ON x.id = c.member_id
+        WHERE c.user_id = u.id AND c.is_primary = 1 AND c.undone = 0 AND ${hasRef('x')}) AS confirmed_total
     FROM booths b LEFT JOIN booth_assignments a ON a.booth_id = b.id LEFT JOIN users u ON u.id = a.user_id
     WHERE b.kind = 'booth' OR a.user_id IS NOT NULL
     ORDER BY b.kind, b.id, u.name`).all();

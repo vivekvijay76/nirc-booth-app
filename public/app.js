@@ -411,7 +411,7 @@ function boothsSection(d) {
         + (t.voted_here > byTeam ? `<div class="tm muted"><span>Confirmed by others</span><span class="tm-n other">${t.voted_here - byTeam}</span></div>` : '')
       : `<span class="pill pending">No team assigned</span>`;
     return `<tr>
-      <td class="click" data-booth="${b.id}"><b>${esc(b.name)}</b>${b.address && b.kind === 'booth' ? `<div class="small muted">${esc(b.address)}</div>` : ''}<div class="small muted">${n(b.referenced)} referenced voters</div></td>
+      <td class="click" data-booth="${b.id}"><b>${esc(b.name)}</b>${b.address && b.kind === 'booth' ? `<div class="small muted">${esc(b.address)}</div>` : ''}<div class="small muted">${n(b.members)} referenced voters</div></td>
       <td class="team-cell">${people}</td>
       <td class="num"><b>${t.voted_here}</b></td>
       <td class="num">${n(b.committed)}</td><td class="num">${n(b.committed_voted)}</td>
@@ -422,7 +422,7 @@ function boothsSection(d) {
   const booths = d.booths.filter(b => b.kind === 'booth').filter(match).sort(sortFn);
   const ev = d.booths.filter(b => b.kind === 'evoting' && (n(b.members) || (team.get(b.id) || { people: [] }).people.length)).filter(match).sort(sortFn);
   const noTeam = d.booths.filter(b => b.kind === 'booth' && !((team.get(b.id) || { people: [] }).people.length)).length;
-  return `<div class="row" style="margin:18px 0 8px"><h2 class="grow" style="margin:0">Polling booths
+  return `<div class="row" style="margin:18px 0 8px"><h2 class="grow" style="margin:0">Polling booths <span class="small muted">· referenced voters</span>
       ${noTeam ? `<span class="small" style="color:var(--saffron-deep)">· ${noTeam} without a team</span>` : ''}</h2>
       <div class="tabs" style="margin:0"><button class="tab ${BV.sort === 'number' ? 'on' : ''}" data-sort="number">By booth no.</button><button class="tab ${BV.sort === 'lagging' ? 'on' : ''}" data-sort="lagging">Lagging first</button></div></div>
     <input type="search" id="bv-filter" placeholder="Filter by booth no., venue or team member" value="${esc(BV.filter)}" style="margin-bottom:8px">
@@ -430,7 +430,7 @@ function boothsSection(d) {
       <tbody>${booths.map(row).join('') || '<tr><td colspan="8" class="muted">No booths match.</td></tr>'}</tbody></table></div>
     ${ev.length ? `<h2>E-voting cities</h2>
     <div class="card scroll"><table class="t booths-t">${head('City')}<tbody>${ev.map(row).join('')}</tbody></table></div>` : ''}
-    <p class="small muted">"Confirmed at booth" counts votes cast at that booth; "Members voted" counts members registered there who voted anywhere.</p>`;
+    <p class="small muted">All figures count referenced voters only ("Others" are left out). "Confirmed at booth" counts votes cast at that booth; "Members voted" counts referenced members registered there who voted anywhere.</p>`;
 }
 
 async function renderDash() {
