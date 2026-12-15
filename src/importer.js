@@ -151,7 +151,13 @@ function findUserByRef(ref) {
 
 // "Others" (or blank / NA) in a Reference column means no named reference: the member goes to the general list.
 const NO_REF = new Set(['', 'other', 'others', 'na', 'n/a', 'none', 'nil', '-', '--', '0']);
-const cleanRef = v => { const s = String(v || '').replace(/\s+/g, ' ').trim(); return NO_REF.has(s.toLowerCase()) ? null : s; };
+// Spelling variants of the same reference, merged on import (lower case -> name to keep).
+const REF_SAME_AS = { 'kuldeep jee': 'Kuldeep Ji' };
+const cleanRef = v => {
+  const s = String(v || '').replace(/\s+/g, ' ').trim();
+  if (NO_REF.has(s.toLowerCase())) return null;
+  return REF_SAME_AS[s.toLowerCase()] || s;
+};
 
 const SUPPORT = ['Committed', 'Leaning', 'Unknown', 'Not with us'];
 
