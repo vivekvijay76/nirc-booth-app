@@ -417,7 +417,6 @@ async function renderDash() {
         <div class="kpi"><b>${n(h.voted_elsewhere)}</b><span>Voted at another booth</span></div>
         <div class="kpi"><b>${n(h.voted_evoting)}</b><span>Voted by e-voting</span></div>
         <div class="kpi accent"><b>${n(h.referenced_voted)} / ${n(h.referenced)}</b><span>Referenced members voted</span></div>
-        <div class="kpi"><b>${n(h.members)}</b><span>Members in database</span></div>
       </div>
       ${d.mismatches ? `<div class="notice" style="margin-top:10px">${d.mismatches} member(s) have conflicting preference confirmations. Open them from Members to check.</div>` : ''}
 
