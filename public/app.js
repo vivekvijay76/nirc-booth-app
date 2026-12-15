@@ -419,7 +419,7 @@ async function renderMember(id) {
 
 // ---------- dashboard ----------
 const natural = (a, b) => String(a || '').localeCompare(String(b || ''), 'en', { numeric: true, sensitivity: 'base' });
-const BV = { filter: '', sort: 'number', day: '18', page: 0, evPage: 0 };
+const BV = { filter: '', sort: 'number', day: '', page: 0, evPage: 0 };
 const EV_PAGE = 10;
 // Previous / Next under a table; key says which page counter it moves (page or evPage).
 function pageBar(key, total) {
