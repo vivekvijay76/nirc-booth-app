@@ -148,9 +148,9 @@ const POLL_DATE_TEXT = { '17-18': '17 or 18 Dec', '18': '18 Dec', evoting: 'the 
 // Default message templates (editable by admins in the app).
 const seedTpl = db.prepare('INSERT OR IGNORE INTO templates (key, lang, subject, body) VALUES (?,?,?,?)');
 seedTpl.run('reminder_whatsapp', 'en', null,
-  'Dear {name}, this is {sender} from CS Jha Suman Kumar\'s team. A gentle reminder to cast your vote at {booth}, {booth_address}. Your 1st preference to Ballot No. 9 matters. Thank you!');
+  'Dear {name}, this is {sender} from CS Jha Suman Kumar\'s team. A gentle reminder to cast your vote on {poll_date} (8 AM to 8 PM) at {booth}, {booth_address}. Your 1st preference to Ballot No. 9 matters. Thank you!');
 seedTpl.run('reminder_whatsapp', 'hi', null,
-  'नमस्ते {name} जी, मैं {sender}, CS झा सुमन कुमार की टीम से। कृपया {booth}, {booth_address} पर अपना वोट अवश्य डालें। बैलेट नंबर 9 को आपकी पहली वरीयता महत्वपूर्ण है। धन्यवाद!');
+  'नमस्ते {name} जी, मैं {sender}, CS झा सुमन कुमार की टीम से। कृपया {poll_date} को (सुबह 8 से रात 8 बजे तक) {booth}, {booth_address} पर अपना वोट अवश्य डालें। बैलेट नंबर 9 को आपकी पहली वरीयता महत्वपूर्ण है। धन्यवाद!');
 seedTpl.run('reminder_evoting_whatsapp', 'en', null,
   'Dear {name}, this is {sender} from CS Jha Suman Kumar\'s team. A gentle reminder to cast your e-vote before the window closes. Your 1st preference to Ballot No. 9 matters. Thank you!');
 seedTpl.run('reminder_evoting_whatsapp', 'hi', null,
@@ -160,7 +160,7 @@ seedTpl.run('thankyou_whatsapp', 'en', null,
 seedTpl.run('thankyou_whatsapp', 'hi', null,
   'नमस्ते {name} जी, आज मतदान करने के लिए हार्दिक धन्यवाद। आपका समर्थन CS झा सुमन कुमार और पूरी टीम के लिए बहुत मायने रखता है। — {sender}');
 seedTpl.run('reminder_email', 'en', 'A gentle reminder from CS Jha Suman Kumar\'s team',
-  'Dear {name},\n\nA gentle reminder to cast your vote at {booth}, {booth_address}.\n\nWarm regards,\n{sender}\nTeam CS Jha Suman Kumar');
+  'Dear {name},\n\nA gentle reminder to cast your vote on {poll_date} (8 AM to 8 PM) at {booth}, {booth_address}.\n\nWarm regards,\n{sender}\nTeam CS Jha Suman Kumar');
 seedTpl.run('thankyou_email', 'en', 'Thank you, {name}',
   'Dear {name},\n\nThank you for taking the time to vote today. Your support means a great deal to CS Jha Suman Kumar and the whole team.\n\nProfession First. Always.\n\nWarm regards,\nTeam CS Jha Suman Kumar');
 
