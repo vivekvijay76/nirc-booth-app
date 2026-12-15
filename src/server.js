@@ -346,6 +346,7 @@ function memberPayload(body) {
   if ('booth_id' in out && out.booth_id != null) out.booth_id = Number(out.booth_id);
   if ('opted_out' in out) out.opted_out = out.opted_out ? 1 : 0;
   if ('mobile' in out && out.mobile) out.mobile = String(out.mobile).replace(/[^\d+]/g, '');
+  if ('membership_no' in out) out.membership_no = importer.normMembershipNo(out.membership_no) || null;
   return out;
 }
 
@@ -366,7 +367,7 @@ admin.post('/members', (req, res) => {
     audit(req.user.id, 'member_create', { member: id });
     res.json({ ok: true, id });
   } catch (e) {
-    bad(res, /UNIQUE/.test(e.message) ? 'That membership number already exists.' : e.message);
+    bad(res, /UNIQUE/.test(e.message) ? `Membership No. ${d.membership_no} already belongs to another member.` : e.message);
   }
 });
 
@@ -384,7 +385,7 @@ admin.put('/members/:id', (req, res) => {
       saveReferences(id, req.body.references);
     })();
   } catch (e) {
-    return bad(res, /UNIQUE/.test(e.message) ? 'That membership number already exists.' : e.message);
+    return bad(res, /UNIQUE/.test(e.message) ? `Membership No. ${d.membership_no} already belongs to another member.` : e.message);
   }
   audit(req.user.id, 'member_edit', { member: id, fields: Object.keys(d) });
   broadcast('update', { member: id });

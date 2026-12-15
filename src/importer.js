@@ -103,6 +103,15 @@ function mapColumns(sampleRow, spec) {
   return map;
 }
 
+// Membership No. is the unique key. Written one standard way so "acs 12345", "ACS12345", "A-012345" all become "ACS-12345".
+function normMembershipNo(v) {
+  const s = String(v || '').replace(/\s+/g, ' ').trim().toUpperCase();
+  if (!s) return '';
+  const m = s.match(/^(ACS|FCS|A|F)\s*[-./]?\s*0*(\d+)$/);
+  if (m) return `${m[1].length === 1 ? m[1] + 'CS' : m[1]}-${m[2]}`;
+  return s;
+}
+
 const regionFor = city => (/delhi/i.test(city || '') ? 'Delhi' : 'Outside Delhi');
 const cleanMobile = m => String(m || '').replace(/[^\d+]/g, '');
 
@@ -167,7 +176,8 @@ function importMembers(rows) {
   if ((!col.membership_no && !col.member_no) || !col.name) {
     return { error: 'Could not find the Membership number and Name columns. Check the header row.', found: Object.keys(rows[0]) };
   }
-  const stats = { created: 0, updated: 0, skipped: 0, refsAdded: 0, noBooth: 0, unknownRefs: [], unknownBooths: [] };
+  const stats = { created: 0, updated: 0, skipped: 0, refsAdded: 0, noBooth: 0, duplicates: 0, unknownRefs: [], unknownBooths: [], duplicateNos: [] };
+  const seen = new Set();
   const sel = db.prepare('SELECT id FROM members WHERE membership_no = ?');
   const ins = db.prepare(`INSERT INTO members (membership_no, name, email, mobile, city, state, pincode, booth_id, photo_url, support_status,
       category, member_no, in_practice, designation, ref1, ref2, ref3)
@@ -185,9 +195,12 @@ function importMembers(rows) {
   db.transaction(() => {
     for (const r of rows) {
       const category = g(r, 'category'), member_no = g(r, 'member_no');
-      const membership_no = g(r, 'membership_no') || (member_no ? `${category ? category + ' ' : ''}${member_no}` : '');
+      const membership_no = normMembershipNo(g(r, 'membership_no') || (member_no ? `${category ? category + ' ' : ''}${member_no}` : ''));
       const name = g(r, 'name');
       if (!membership_no || !name) { stats.skipped++; continue; }
+      // The same Membership No. twice in one file: keep the first row, list the repeat.
+      if (seen.has(membership_no)) { stats.duplicates++; stats.duplicateNos.push(membership_no); continue; }
+      seen.add(membership_no);
       const city = g(r, 'city');
       const mode = norm(g(r, 'voting_mode'));
       let booth_id;
@@ -285,7 +298,7 @@ function importReferences(rows) {
   const g = (r, f) => (col[f] ? String(r[col[f]] || '').trim() : '');
   db.transaction(() => {
     for (const r of rows) {
-      const m = db.prepare('SELECT id FROM members WHERE membership_no = ?').get(g(r, 'membership_no'));
+      const m = db.prepare('SELECT id FROM members WHERE membership_no = ?').get(normMembershipNo(g(r, 'membership_no')));
       if (!m) { stats.unknownMembers++; continue; }
       for (const ref of g(r, 'reference').split(/[,;/]/)) {
         if (!ref.trim()) continue;
@@ -301,4 +314,4 @@ function importReferences(rows) {
   return { ok: true, columns: col, ...stats };
 }
 
-module.exports = { readRows, importMembers, importBooths, importReferences, evotingGroupFor, regionFor, boothName };
+module.exports = { normMembershipNo, readRows, importMembers, importBooths, importReferences, evotingGroupFor, regionFor, boothName };
