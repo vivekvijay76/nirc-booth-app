@@ -6,7 +6,7 @@ const crypto = require('crypto');
 const express = require('express');
 const helmet = require('helmet');
 const multer = require('multer');
-const { db, audit, DATA_DIR, HAS_REF, hasRef } = require('./db');
+const { db, audit, DATA_DIR, HAS_REF, hasRef, pollDay, POLL_DATE_TEXT } = require('./db');
 const auth = require('./auth');
 const importer = require('./importer');
 const { sendMail, mailEnabled } = require('./mail');
@@ -60,7 +60,7 @@ function canAccess(user, memberId) {
 
 const MEMBER_SELECT = `
   SELECT m.id, m.ref1, m.ref2, m.ref3, m.membership_no, m.category, m.member_no, m.in_practice, m.designation, m.name, m.email, m.mobile, m.city, m.state, m.pincode,
-    m.booth_id, b.name AS booth_name, b.address AS booth_address, b.kind AS booth_kind, b.region AS booth_region,
+    m.booth_id, ${pollDay('b')} AS poll_day, b.name AS booth_name, b.address AS booth_address, b.kind AS booth_kind, b.region AS booth_region,
     m.photo_url IS NOT NULL AND m.photo_url != '' AS has_photo,
     m.support_status, m.vote_status, m.voted_mode, m.voted_booth_id, vb.name AS voted_booth_name,
     m.preference, m.confirmed_at, cu.name AS confirmed_by_name, m.opted_out, m.notes,
@@ -138,6 +138,10 @@ app.get('/api/members', auth.requireAuth, (req, res) => {
     params.q = `%${String(req.query.q).trim()}%`;
     where.push(`(m.name LIKE @q OR m.membership_no LIKE @q OR m.member_no LIKE @q OR m.mobile LIKE @q OR m.city LIKE @q
       OR m.designation LIKE @q OR m.ref1 LIKE @q OR m.ref2 LIKE @q OR m.ref3 LIKE @q)`);
+  }
+  if (['17-18', '18', 'evoting'].includes(req.query.polldate)) {
+    params.pd = req.query.polldate;
+    where.push(`m.booth_id IN (SELECT b.id FROM booths b WHERE ${pollDay('b')} = @pd)`);
   }
   if (req.query.refgroup === 'referenced') where.push(HAS_REF);
   if (req.query.refgroup === 'others') where.push(`NOT ${HAS_REF}`);
@@ -290,8 +294,8 @@ app.post('/api/members/:id/confirm', auth.requireAuth, wrap(async (req, res) => 
   let email = { skipped: true };
   if (!second && m.email && !m.opted_out && mailEnabled()) {
     const t = db.prepare("SELECT subject, body FROM templates WHERE key = 'thankyou_email' AND lang = 'en'").get();
-    const b = db.prepare('SELECT name, address FROM booths WHERE id = ?').get(m.booth_id) || {};
-    const vars = { name: m.name, booth: b.name || '', booth_address: b.address || '', sender: req.user.name };
+    const b = db.prepare(`SELECT b.name, b.address, ${pollDay('b')} AS poll_day FROM booths b WHERE b.id = ?`).get(m.booth_id) || {};
+    const vars = { name: m.name, booth: b.name || '', booth_address: b.address || '', sender: req.user.name, poll_date: POLL_DATE_TEXT[b.poll_day] || '' };
     try {
       email = await sendMail({ to: m.email, subject: renderTemplate(t.subject, vars), text: renderTemplate(t.body, vars) });
       if (email.sent) db.prepare("INSERT INTO contact_log (member_id, user_id, channel, purpose) VALUES (?,?,'email','thankyou')").run(id, req.user.id);
@@ -576,7 +580,7 @@ admin.get('/dashboard', (req, res) => {
     FROM members m WHERE ${HAS_REF}`);
   const prefs = db.prepare(`SELECT COALESCE(preference, -1) AS preference, COUNT(*) AS n FROM members m
     WHERE vote_status = 'Voted' AND ${HAS_REF} GROUP BY 1 ORDER BY 1`).all();
-  const booths = db.prepare(`SELECT b.id, b.name, b.address, b.region, b.kind,
+  const booths = db.prepare(`SELECT b.id, b.name, b.address, b.region, b.kind, ${pollDay('b')} AS poll_day,
       (SELECT group_concat(u.name, ', ') FROM booth_assignments a JOIN users u ON u.id = a.user_id WHERE a.booth_id = b.id) AS team,
       COUNT(m.id) AS members,
       SUM(${HAS_REF}) AS referenced,
@@ -610,7 +614,14 @@ admin.get('/dashboard', (req, res) => {
     FROM booths b LEFT JOIN booth_assignments a ON a.booth_id = b.id LEFT JOIN users u ON u.id = a.user_id
     WHERE b.kind = 'booth' OR a.user_id IS NOT NULL
     ORDER BY b.kind, b.id, u.name`).all();
-  res.json({ headline, prefs, booths, boothTeam, leaderboard, mismatches, recent, at: new Date().toISOString() });
+  // Referenced voters by polling day, to push the 18 Dec-only centres.
+  const pollDays = db.prepare(`SELECT ${pollDay('b')} AS day, COUNT(*) AS referenced,
+      SUM(m.vote_status = 'Voted') AS voted,
+      SUM(m.support_status = 'Committed') AS committed,
+      SUM(m.support_status = 'Committed' AND m.vote_status = 'Voted') AS committed_voted,
+      COUNT(DISTINCT b.id) AS centres
+    FROM members m JOIN booths b ON b.id = m.booth_id WHERE ${HAS_REF} GROUP BY 1`).all();
+  res.json({ headline, prefs, pollDays, booths, boothTeam, leaderboard, mismatches, recent, at: new Date().toISOString() });
 });
 
 admin.get('/events', (req, res) => {

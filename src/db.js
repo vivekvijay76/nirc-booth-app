@@ -139,6 +139,11 @@ CREATE TABLE IF NOT EXISTS audit_log (
 // Reference 1-3 as written in the member list ("Others" is stored as empty = general list).
 const hasRef = a => `(COALESCE(${a}.ref1, '') != '' OR COALESCE(${a}.ref2, '') != '' OR COALESCE(${a}.ref3, '') != '')`;
 const HAS_REF = hasRef('m');
+// Polling day by centre: Delhi & Gurugram vote on 17 or 18 Dec, every other centre on 18 Dec only.
+const pollDay = b => `(CASE WHEN ${b}.id IS NULL THEN NULL WHEN ${b}.kind = 'evoting' THEN 'evoting'
+  WHEN ${b}.city LIKE '%delhi%' OR ${b}.state LIKE '%delhi%' OR ${b}.city LIKE '%gurugram%' OR ${b}.city LIKE '%gurgaon%' THEN '17-18'
+  ELSE '18' END)`;
+const POLL_DATE_TEXT = { '17-18': '17 or 18 Dec', '18': '18 Dec', evoting: 'the e-voting window' };
 
 // Default message templates (editable by admins in the app).
 const seedTpl = db.prepare('INSERT OR IGNORE INTO templates (key, lang, subject, body) VALUES (?,?,?,?)');
@@ -164,4 +169,4 @@ function audit(userId, action, detail) {
     .run(userId || null, action, detail ? JSON.stringify(detail) : null);
 }
 
-module.exports = { db, audit, DATA_DIR, HAS_REF, hasRef };
+module.exports = { db, audit, DATA_DIR, HAS_REF, hasRef, pollDay, POLL_DATE_TEXT };

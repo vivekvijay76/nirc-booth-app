@@ -58,7 +58,7 @@ function tpl(key) {
   return S.templates.find(t => t.key === key && t.lang === S.lang) || S.templates.find(t => t.key === key && t.lang === 'en') || { body: '' };
 }
 function fill(text, m) {
-  const vars = { name: m.name, booth: m.booth_name || '', booth_address: m.booth_address || '', sender: S.me ? S.me.name : '' };
+  const vars = { name: m.name, booth: m.booth_name || '', booth_address: m.booth_address || '', sender: S.me ? S.me.name : '', poll_date: POLL_DATE[m.poll_day] || '' };
   return String(text || '').replace(/\{(\w+)\}/g, (_, k) => (vars[k] != null ? vars[k] : ''));
 }
 function waNumber(mobile) {
@@ -213,6 +213,7 @@ async function renderList() {
       <input type="search" id="q" placeholder="Search name, membership no, mobile" value="${esc(LS.q)}">
       <select id="vote"><option value="pending">Not voted</option><option value="voted">Voted</option><option value="">All</option></select>
       <select id="support"><option value="">Any support</option><option>Committed</option><option>Leaning</option><option>Unknown</option><option>Not with us</option></select>
+      <select id="polldate" style="grid-column:1/-1">${POLL_OPTS}</select>
     </div>
     <div id="summary" class="small muted"></div>
     <div id="list"></div>
@@ -224,13 +225,15 @@ async function renderList() {
   $('#vote').value = LS.vote; $('#support').value = LS.support;
   $('#vote').onchange = e => { LS.vote = e.target.value; LS.offset = 0; loadList(); };
   $('#support').onchange = e => { LS.support = e.target.value; LS.offset = 0; loadList(); };
+  $('#polldate').value = LS.polldate || '';
+  $('#polldate').onchange = e => { LS.polldate = e.target.value; LS.offset = 0; loadList(); };
   let t;
   $('#q').oninput = e => { clearTimeout(t); t = setTimeout(() => { LS.q = e.target.value; LS.offset = 0; loadList(); }, 300); };
   await loadList();
 }
 
 async function loadList() {
-  const p = new URLSearchParams({ scope: LS.scope, vote: LS.vote, support: LS.support, q: LS.q, offset: LS.offset, limit: 50 });
+  const p = new URLSearchParams({ scope: LS.scope, vote: LS.vote, support: LS.support, polldate: LS.polldate || '', q: LS.q, offset: LS.offset, limit: 50 });
   const d = await api('/api/members?' + p);
   $('#summary').textContent = `${d.total} member${d.total === 1 ? '' : 's'}`;
   $('#list').innerHTML = d.rows.map(memberCard).join('') || '<div class="card muted">No members match.</div>';
@@ -249,6 +252,10 @@ function pager(d, go) {
   $('#next').onclick = () => { go(d.offset + d.limit); window.scrollTo(0, 0); };
 }
 
+const POLL_DATE = { '17-18': '17 or 18 Dec', 18: '18 Dec', evoting: 'the e-voting window' };
+const POLL_OPTS = `<option value="">Any polling day</option><option value="18">18 Dec only (other centres)</option><option value="17-18">17 or 18 Dec (Delhi &amp; Gurugram)</option><option value="evoting">E-voting</option>`;
+const dayPill = d => (d === '18' ? '<span class="pill day18">Votes 18 Dec only</span>' : d === '17-18' ? '<span class="pill day1718">17 or 18 Dec</span>' : '');
+
 function statusPills(m) {
   const out = [];
   out.push(m.vote_status === 'Voted'
@@ -259,6 +266,7 @@ function statusPills(m) {
   if (m.my_booth) out.push('<span class="pill mine">My booth</span>');
   if (m.my_ref) out.push('<span class="pill mine">My reference</span>');
   if (m.booth_kind === 'evoting') out.push('<span class="pill ev">E-voting</span>');
+  if (m.vote_status !== 'Voted') out.push(dayPill(m.poll_day));
   return out.join('');
 }
 
@@ -411,7 +419,7 @@ function boothsSection(d) {
         + (t.voted_here > byTeam ? `<div class="tm muted"><span>Confirmed by others</span><span class="tm-n other">${t.voted_here - byTeam}</span></div>` : '')
       : `<span class="pill pending">No team assigned</span>`;
     return `<tr>
-      <td class="click" data-booth="${b.id}"><b>${esc(b.name)}</b>${b.address && b.kind === 'booth' ? `<div class="small muted">${esc(b.address)}</div>` : ''}<div class="small muted">${n(b.members)} referenced voters</div></td>
+      <td class="click" data-booth="${b.id}"><b>${esc(b.name)}</b> ${dayPill(b.poll_day)}${b.address && b.kind === 'booth' ? `<div class="small muted">${esc(b.address)}</div>` : ''}<div class="small muted">${n(b.members)} referenced voters</div></td>
       <td class="team-cell">${people}</td>
       <td class="num"><b>${t.voted_here}</b></td>
       <td class="num">${n(b.committed)}</td><td class="num">${n(b.committed_voted)}</td>
@@ -431,6 +439,23 @@ function boothsSection(d) {
     ${ev.length ? `<h2>E-voting cities</h2>
     <div class="card scroll"><table class="t booths-t">${head('City')}<tbody>${ev.map(row).join('')}</tbody></table></div>` : ''}
     <p class="small muted">All figures count referenced voters only ("Others" are left out). "Confirmed at booth" counts votes cast at that booth; "Members voted" counts referenced members registered there who voted anywhere.</p>`;
+}
+
+function pollDayCards(rows) {
+  const by = Object.fromEntries((rows || []).map(r => [r.day, r]));
+  const card = (key, title, sub, accent) => {
+    const r = by[key] || {};
+    const pending = n(r.referenced) - n(r.voted);
+    return `<div class="card dayc ${accent ? 'accent' : ''}">
+      <div class="row"><div class="grow"><b>${title}</b><div class="small muted">${sub} · ${n(r.centres)} centres</div></div>
+        <b class="dayc-pct">${pct(r.voted, r.referenced)}%</b></div>
+      <div class="bar ${accent ? 'saffron' : ''}" style="margin:8px 0"><i style="width:${pct(r.voted, r.referenced)}%"></i></div>
+      <div class="small">${n(r.voted)} of ${n(r.referenced)} referenced voted · <b>${pending} still to vote</b> · committed pending ${n(r.committed) - n(r.committed_voted)}</div>
+      ${pending ? `<a class="btn ${accent ? 'saffron' : ''} small" style="margin-top:8px" href="#/admin/members?group=referenced&polldate=${encodeURIComponent(key)}&vote=pending">Open the ${pending} still to vote</a>` : ''}</div>`;
+  };
+  return `<h2>Polling days <span class="small muted">· referenced voters</span></h2>
+    <div class="grid2">${card('18', 'Other centres · 18 Dec only', 'One day only: push these voters for 18 Dec', true)}
+      ${card('17-18', 'Delhi &amp; Gurugram · 17 &amp; 18 Dec', 'Vote on either day')}</div>`;
 }
 
 async function renderDash() {
@@ -456,6 +481,8 @@ async function renderDash() {
         <div class="kpi accent"><b>${pct(h.referenced_voted, h.referenced)}%</b><span>Turnout · ${n(h.referenced_voted)} of ${n(h.referenced)} referenced</span></div>
       </div>
       ${d.mismatches ? `<div class="notice" style="margin-top:10px">${d.mismatches} member(s) have conflicting preference confirmations. Open them from Members to check.</div>` : ''}
+
+      ${pollDayCards(d.pollDays)}
 
       <h2>Preference given to Suman <span class="small muted">· referenced voters</span></h2>
       <div class="card">${prefRows.map(([p, c]) => `<div class="row small" style="margin:4px 0"><span style="width:110px">${PREF_LABEL(p)}</span>
@@ -500,10 +527,12 @@ async function renderDash() {
 
 // ---------- admin: members ----------
 const refList = m => [m.ref1, m.ref2, m.ref3].filter(Boolean).flatMap(r => String(r).split(/,\s*/)).filter(Boolean);
-const AM = { group: 'referenced', q: '', booth: '', support: '', vote: '', ref: '', offset: 0 };
+const AM = { group: 'referenced', q: '', booth: '', support: '', vote: '', ref: '', polldate: '', offset: 0 };
 async function renderAdminMembers() {
   const qs = query();
-  if (qs.group !== undefined) { AM.group = qs.group; AM.offset = 0; AM.ref = ''; AM.booth = ''; }
+  if (qs.group !== undefined) { AM.group = qs.group; AM.offset = 0; AM.ref = ''; AM.booth = ''; AM.polldate = ''; }
+  if (qs.polldate !== undefined) { AM.polldate = qs.polldate; AM.offset = 0; }
+  if (qs.vote !== undefined) { AM.vote = qs.vote; AM.offset = 0; }
   if (qs.booth !== undefined) { AM.booth = qs.booth; AM.offset = 0; }
   if (qs.ref !== undefined) { AM.ref = qs.ref; AM.offset = 0; }
   if (qs.refname !== undefined) { AM.ref = 'n:' + qs.refname; AM.group = 'referenced'; AM.offset = 0; }
@@ -521,6 +550,7 @@ async function renderAdminMembers() {
       <select id="booth"><option value="">All booths</option>${booths.map(b => `<option value="${b.id}">${esc(b.name)}</option>`).join('')}</select>
       <select id="support"><option value="">Any support</option><option>Committed</option><option>Leaning</option><option>Unknown</option><option>Not with us</option></select>
       <select id="vote"><option value="">Voted or not</option><option value="pending">Not voted</option><option value="voted">Voted</option></select>
+      <select id="polldate" style="grid-column:1/-1">${POLL_OPTS}</select>
       <select id="ref" style="grid-column:1/-1"><option value="">Any reference</option>
         <optgroup label="Reference (from member list)">${refs.rows.map(r => `<option value="n:${esc(r.name)}">${esc(r.name)} (${r.members})</option>`).join('')}</optgroup>
         ${users.some(u => u.ref_count) ? `<optgroup label="Team member follow-up">${users.filter(u => u.ref_count).map(u => `<option value="u:${u.id}">${esc(u.name)} (${u.ref_count})</option>`).join('')}</optgroup>` : ''}</select>
@@ -531,15 +561,15 @@ async function renderAdminMembers() {
   const drawGroups = () => $$('#groups .tab').forEach(t => t.classList.toggle('on', t.dataset.g === AM.group));
   drawGroups();
   $$('#groups .tab').forEach(t => { t.onclick = () => { AM.group = t.dataset.g; if (AM.group === 'others') { AM.ref = ''; $('#ref').value = ''; } AM.offset = 0; drawGroups(); load(); }; });
-  $('#booth').value = AM.booth; $('#support').value = AM.support; $('#vote').value = AM.vote; $('#ref').value = AM.ref;
-  ['booth', 'support', 'vote', 'ref'].forEach(k => { $('#' + k).onchange = e => {
+  $('#booth').value = AM.booth; $('#support').value = AM.support; $('#vote').value = AM.vote; $('#ref').value = AM.ref; $('#polldate').value = AM.polldate;
+  ['booth', 'support', 'vote', 'ref', 'polldate'].forEach(k => { $('#' + k).onchange = e => {
     AM[k] = e.target.value; AM.offset = 0;
     if (k === 'ref' && AM.ref && AM.group === 'others') { AM.group = 'referenced'; drawGroups(); }
     load(); }; });
   let t;
   $('#q').oninput = e => { clearTimeout(t); t = setTimeout(() => { AM.q = e.target.value; AM.offset = 0; load(); }, 300); };
   async function load() {
-    const p = new URLSearchParams({ scope: 'all', refgroup: AM.group, q: AM.q, booth_id: AM.booth, support: AM.support, vote: AM.vote, offset: AM.offset, limit: 50 });
+    const p = new URLSearchParams({ scope: 'all', refgroup: AM.group, q: AM.q, booth_id: AM.booth, support: AM.support, vote: AM.vote, polldate: AM.polldate, offset: AM.offset, limit: 50 });
     if (AM.ref.startsWith('n:')) p.set('ref_name', AM.ref.slice(2));
     if (AM.ref.startsWith('u:')) p.set('ref_user', AM.ref.slice(2));
     const d = await api('/api/members?' + p);
@@ -782,7 +812,7 @@ function renderImport() {
 function renderTemplates() {
   const label = { reminder_whatsapp: 'WhatsApp reminder — booth voters', reminder_evoting_whatsapp: 'WhatsApp reminder — e-voting members', thankyou_whatsapp: 'WhatsApp thank-you', reminder_email: 'Email reminder', thankyou_email: 'Automatic thank-you email' };
   app.innerHTML = `<h1>Messages</h1>
-    <p class="small muted">Placeholders: {name} member's name · {booth} booth name · {booth_address} booth address · {sender} the team member sending it. Team members cannot edit these.</p>
+    <p class="small muted">Placeholders: {name} member's name · {booth} booth name · {booth_address} booth address · {poll_date} polling day ("17 or 18 Dec" for Delhi &amp; Gurugram, "18 Dec" elsewhere) · {sender} the team member sending it. Team members cannot edit these.</p>
     <form id="tf">${S.templates.map((t, i) => `<div class="card"><b>${label[t.key] || t.key}</b> <span class="pill">${t.lang === 'hi' ? 'हिंदी' : 'English'}</span>
       ${t.key.endsWith('_email') ? `<label class="field" style="margin-top:8px"><span>Subject</span><input type="text" data-i="${i}" data-f="subject" value="${esc(t.subject || '')}"></label>` : ''}
       <label class="field" style="margin-top:8px"><span>Message</span><textarea data-i="${i}" data-f="body">${esc(t.body)}</textarea></label></div>`).join('')}
