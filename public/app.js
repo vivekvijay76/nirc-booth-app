@@ -468,7 +468,7 @@ async function renderDash() {
         <tbody>${d.leaderboard.map(l => `<tr class="click" data-ref="${l.id}"><td>${esc(l.name)}</td><td class="num">${n(l.target) || '—'}</td><td class="num">${n(l.tagged)}</td><td class="num">${n(l.voted)}</td><td class="num">${n(l.first_pref)}</td>
           <td style="width:110px">${l.target ? `<div class="bar saffron"><i style="width:${Math.min(100, pct(l.voted, l.target))}%"></i></div><div class="small muted">${pct(l.voted, l.target)}%</div>` : ''}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">No references tagged yet.</td></tr>'}</tbody></table></div>
 
-      <h2>Latest confirmations</h2>
+      <h2>Latest confirmations <span class="small muted">· referenced voters</span></h2>
       <div class="card">${d.recent.map(r => `<div class="small" style="padding:4px 0;border-bottom:1px solid #f3f4f6"><a href="#/m/${r.member_id}">${esc(r.member)}</a> · ${MODE_LABEL[r.voted_mode] || ''}${r.booth ? ' (' + esc(r.booth) + ')' : ''} · ${PREF_LABEL(r.preference)} · by ${esc(r.by_name || '')}${r.is_primary ? '' : ' · second confirmation'} · <span class="muted">${fmtTime(r.created_at)}</span></div>`).join('') || '<div class="muted">No votes confirmed yet.</div>'}</div>
       <p class="small muted">Updated ${new Date(d.at).toLocaleTimeString('en-IN')}</p>`;
     $$('tr[data-ref]').forEach(tr => { tr.onclick = () => { location.hash = `#/admin/members?group=&ref=u:${tr.dataset.ref}`; }; });

@@ -597,7 +597,7 @@ admin.get('/dashboard', (req, res) => {
     WHERE c.undone = 0 AND c.is_primary = 0 AND c.preference IS NOT NULL AND m.preference IS NOT NULL AND c.preference != m.preference`).n;
   const recent = db.prepare(`SELECT c.created_at, c.is_primary, c.voted_mode, c.preference, m.id AS member_id, m.name AS member, u.name AS by_name, b.name AS booth
     FROM confirmations c JOIN members m ON m.id = c.member_id LEFT JOIN users u ON u.id = c.user_id LEFT JOIN booths b ON b.id = c.booth_id
-    WHERE c.undone = 0 ORDER BY c.id DESC LIMIT 15`).all();
+    WHERE c.undone = 0 AND ${HAS_REF} ORDER BY c.id DESC LIMIT 15`).all();
   // Booth-wise team: who manages each booth and how many votes each of them has confirmed there.
   const boothTeam = db.prepare(`SELECT b.id AS booth_id, b.code, b.name, b.kind,
       (SELECT COUNT(*) FROM members x WHERE x.booth_id = b.id AND ${hasRef('x')}) AS registered,
