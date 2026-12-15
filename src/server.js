@@ -6,7 +6,7 @@ const crypto = require('crypto');
 const express = require('express');
 const helmet = require('helmet');
 const multer = require('multer');
-const { db, audit, DATA_DIR } = require('./db');
+const { db, audit, DATA_DIR, HAS_REF } = require('./db');
 const auth = require('./auth');
 const importer = require('./importer');
 const { sendMail, mailEnabled } = require('./mail');
@@ -59,7 +59,7 @@ function canAccess(user, memberId) {
 }
 
 const MEMBER_SELECT = `
-  SELECT m.id, m.membership_no, m.category, m.member_no, m.in_practice, m.designation, m.name, m.email, m.mobile, m.city, m.state, m.pincode,
+  SELECT m.id, m.ref1, m.ref2, m.ref3, m.membership_no, m.category, m.member_no, m.in_practice, m.designation, m.name, m.email, m.mobile, m.city, m.state, m.pincode,
     m.booth_id, b.name AS booth_name, b.address AS booth_address, b.kind AS booth_kind, b.region AS booth_region,
     m.photo_url IS NOT NULL AND m.photo_url != '' AS has_photo,
     m.support_status, m.vote_status, m.voted_mode, m.voted_booth_id, vb.name AS voted_booth_name,
@@ -136,7 +136,14 @@ app.get('/api/members', auth.requireAuth, (req, res) => {
   }
   if (req.query.q) {
     params.q = `%${String(req.query.q).trim()}%`;
-    where.push('(m.name LIKE @q OR m.membership_no LIKE @q OR m.member_no LIKE @q OR m.mobile LIKE @q OR m.city LIKE @q OR m.designation LIKE @q)');
+    where.push(`(m.name LIKE @q OR m.membership_no LIKE @q OR m.member_no LIKE @q OR m.mobile LIKE @q OR m.city LIKE @q
+      OR m.designation LIKE @q OR m.ref1 LIKE @q OR m.ref2 LIKE @q OR m.ref3 LIKE @q)`);
+  }
+  if (req.query.refgroup === 'referenced') where.push(HAS_REF);
+  if (req.query.refgroup === 'others') where.push(`NOT ${HAS_REF}`);
+  if (req.query.ref_name) {
+    params.rn = String(req.query.ref_name);
+    where.push('(m.ref1 = @rn COLLATE NOCASE OR m.ref2 = @rn COLLATE NOCASE OR m.ref3 = @rn COLLATE NOCASE)');
   }
   if (req.query.vote === 'pending') where.push("m.vote_status = 'Not voted'");
   if (req.query.vote === 'voted') where.push("m.vote_status = 'Voted'");
@@ -331,7 +338,7 @@ app.get('/api/templates', auth.requireAuth, (req, res) => {
 const admin = express.Router();
 admin.use(auth.requireAuth, auth.requireAdmin);
 
-const MEMBER_EDITABLE = ['membership_no', 'category', 'member_no', 'in_practice', 'designation', 'name', 'email', 'mobile', 'city', 'state', 'pincode', 'booth_id', 'photo_url', 'support_status', 'opted_out', 'notes'];
+const MEMBER_EDITABLE = ['ref1', 'ref2', 'ref3', 'membership_no', 'category', 'member_no', 'in_practice', 'designation', 'name', 'email', 'mobile', 'city', 'state', 'pincode', 'booth_id', 'photo_url', 'support_status', 'opted_out', 'notes'];
 
 function memberPayload(body) {
   const out = {};
@@ -535,6 +542,24 @@ admin.post('/import/:type', upload.single('file'), wrap(async (req, res) => {
   res.json({ rows: rows.length, ...result });
 }));
 
+// Reference names from the member list (Reference 1-3), with progress; "Others" is the general list.
+admin.get('/references', (req, res) => {
+  const rows = db.prepare(`WITH r AS (
+      SELECT id, ref1 AS ref FROM members WHERE COALESCE(ref1, '') != ''
+      UNION SELECT id, ref2 FROM members WHERE COALESCE(ref2, '') != ''
+      UNION SELECT id, ref3 FROM members WHERE COALESCE(ref3, '') != '')
+    SELECT r.ref AS name, COUNT(DISTINCT m.id) AS members,
+      SUM(m.support_status = 'Committed') AS committed,
+      SUM(m.vote_status = 'Voted') AS voted,
+      SUM(m.preference = 1) AS first_pref
+    FROM r JOIN members m ON m.id = r.id
+    GROUP BY r.ref COLLATE NOCASE ORDER BY members DESC, name`).all();
+  const totals = db.prepare(`SELECT SUM(${HAS_REF}) AS referenced, SUM(NOT ${HAS_REF}) AS others,
+      SUM(NOT ${HAS_REF} AND vote_status = 'Voted') AS others_voted, SUM(NOT ${HAS_REF} AND support_status = 'Committed') AS others_committed
+    FROM members m`).get();
+  res.json({ rows, totals });
+});
+
 admin.get('/dashboard', (req, res) => {
   const one = sql => db.prepare(sql).get();
   const headline = one(`SELECT
@@ -543,8 +568,10 @@ admin.get('/dashboard', (req, res) => {
       SUM(support_status = 'Committed' AND vote_status = 'Voted') AS committed_voted,
       SUM(vote_status = 'Voted') AS voted,
       SUM(voted_mode = 'other') AS voted_elsewhere,
-      SUM(voted_mode = 'evoting') AS voted_evoting
-    FROM members`);
+      SUM(voted_mode = 'evoting') AS voted_evoting,
+      SUM(${HAS_REF}) AS referenced,
+      SUM(${HAS_REF} AND vote_status = 'Voted') AS referenced_voted
+    FROM members m`);
   const prefs = db.prepare(`SELECT COALESCE(preference, -1) AS preference, COUNT(*) AS n FROM members
     WHERE vote_status = 'Voted' GROUP BY 1 ORDER BY 1`).all();
   const booths = db.prepare(`SELECT b.id, b.name, b.address, b.region, b.kind,

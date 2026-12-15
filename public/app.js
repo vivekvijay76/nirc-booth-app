@@ -113,7 +113,7 @@ function nav() {
   const me = S.me;
   const r = location.hash.split('?')[0] || '#/';
   const items = [];
-  if (me.isAdmin) items.push(['#/dash', 'Dashboard']);
+  if (me.isAdmin) items.push(['#/dash', 'Dashboard'], ['#/admin/references', 'References']);
   if (!me.isAdmin || me.booths.length || me.refCount) items.push(['#/list', 'My list']);
   if (me.isAdmin) items.push(['#/admin/members', 'Members'], ['#/admin/booths', 'Booths'], ['#/admin/team', 'Team'], ['#/admin/import', 'Import'], ['#/admin/templates', 'Messages']);
   items.push(['#/account', 'Account']);
@@ -149,6 +149,7 @@ async function route() {
     if (!S.me.isAdmin) { location.hash = '#/list'; return; }
     if (h === '#/dash') return await renderDash();
     if (h === '#/admin/members') return await renderAdminMembers();
+    if (h === '#/admin/references') return await renderReferences();
     if ((m = h.match(/^#\/admin\/m\/(\d+|new)$/))) return await renderAdminMember(m[1]);
     if (h === '#/admin/booths') return await renderBooths();
     if (h === '#/admin/team') return await renderTeam();
@@ -295,7 +296,8 @@ async function renderMember(id) {
         <dt>City</dt><dd>${esc([m.city, m.state, m.pincode].filter(Boolean).join(', ') || '—')}</dd>
         ${m.designation ? `<dt>Designation / Organisation</dt><dd>${esc(m.designation)}</dd>` : ''}
         ${m.in_practice ? `<dt>In practice</dt><dd>${esc(m.in_practice)}</dd>` : ''}
-        <dt>References</dt><dd>${m.references.length ? m.references.map(r => `<span class="pill ref">${esc(r.name)}${r.relation ? ' · ' + esc(r.relation) : ''}</span>`).join('') : '—'}</dd>
+        <dt>Reference</dt><dd>${refList(m).length ? refList(m).map(r => `<span class="pill ref">${esc(r)}</span>`).join('') : '<span class="muted">Others (general list)</span>'}</dd>
+        ${m.references.length ? `<dt>Team follow-up</dt><dd>${m.references.map(r => `<span class="pill ref">${esc(r.name)}${r.relation ? ' · ' + esc(r.relation) : ''}</span>`).join('')}</dd>` : ''}
         ${voted ? `<dt>Confirmed</dt><dd>${esc(m.confirmed_by_name || '')} · ${fmtTime(m.confirmed_at)}${m.voted_booth_name && m.voted_mode === 'other' ? ' · at ' + esc(m.voted_booth_name) : ''}</dd>` : ''}
       </dl>
     </div>
@@ -414,6 +416,7 @@ async function renderDash() {
         <div class="kpi"><b>${n(prefMap[1])}</b><span>Gave 1st preference</span></div>
         <div class="kpi"><b>${n(h.voted_elsewhere)}</b><span>Voted at another booth</span></div>
         <div class="kpi"><b>${n(h.voted_evoting)}</b><span>Voted by e-voting</span></div>
+        <div class="kpi accent"><b>${n(h.referenced_voted)} / ${n(h.referenced)}</b><span>Referenced members voted</span></div>
         <div class="kpi"><b>${n(h.members)}</b><span>Members in database</span></div>
       </div>
       ${d.mismatches ? `<div class="notice" style="margin-top:10px">${d.mismatches} member(s) have conflicting preference confirmations. Open them from Members to check.</div>` : ''}
@@ -456,40 +459,85 @@ async function renderDash() {
 }
 
 // ---------- admin: members ----------
-const AM = { q: '', booth: '', support: '', vote: '', ref: '', offset: 0 };
+const refList = m => [m.ref1, m.ref2, m.ref3].filter(Boolean).flatMap(r => String(r).split(/,\s*/)).filter(Boolean);
+const AM = { group: 'referenced', q: '', booth: '', support: '', vote: '', ref: '', offset: 0 };
 async function renderAdminMembers() {
   const qs = query();
   if (qs.booth !== undefined) { AM.booth = qs.booth; AM.offset = 0; }
   if (qs.ref !== undefined) { AM.ref = qs.ref; AM.offset = 0; }
-  const [booths, users] = await Promise.all([loadBooths(true), loadUsers()]);
+  if (qs.refname !== undefined) { AM.ref = 'n:' + qs.refname; AM.group = 'referenced'; AM.offset = 0; }
+  if (qs.group !== undefined) { AM.group = qs.group; AM.offset = 0; if (qs.group !== 'referenced') AM.ref = ''; }
+  const [booths, users, refs] = await Promise.all([loadBooths(true), loadUsers(), api('/api/admin/references')]);
+  const T = refs.totals || {};
   app.innerHTML = `
     <div class="row"><h1 class="grow">Members</h1><a class="btn primary small" href="#/admin/m/new">Add member</a></div>
+    <div class="tabs" id="groups">
+      <button class="tab" data-g="referenced">Referenced <b>${n(T.referenced)}</b></button>
+      <button class="tab" data-g="others">Others <b>${n(T.others)}</b></button>
+      <button class="tab" data-g="">All <b>${n(T.referenced) + n(T.others)}</b></button>
+    </div>
     <div class="filters" style="grid-template-columns:1fr 1fr 1fr">
-      <input type="search" id="q" placeholder="Search name, membership no, mobile, city" value="${esc(AM.q)}" style="grid-column:1/-1">
+      <input type="search" id="q" placeholder="Search name, membership no, mobile, city, reference" value="${esc(AM.q)}" style="grid-column:1/-1">
       <select id="booth"><option value="">All booths</option>${booths.map(b => `<option value="${b.id}">${esc(b.name)}</option>`).join('')}</select>
       <select id="support"><option value="">Any support</option><option>Committed</option><option>Leaning</option><option>Unknown</option><option>Not with us</option></select>
       <select id="vote"><option value="">Voted or not</option><option value="pending">Not voted</option><option value="voted">Voted</option></select>
-      <select id="ref" style="grid-column:1/-1"><option value="">Any reference</option>${users.filter(u => u.ref_count).map(u => `<option value="${u.id}">${esc(u.name)} (${u.ref_count})</option>`).join('')}</select>
+      <select id="ref" style="grid-column:1/-1"><option value="">Any reference</option>
+        <optgroup label="Reference (from member list)">${refs.rows.map(r => `<option value="n:${esc(r.name)}">${esc(r.name)} (${r.members})</option>`).join('')}</optgroup>
+        ${users.some(u => u.ref_count) ? `<optgroup label="Team member follow-up">${users.filter(u => u.ref_count).map(u => `<option value="u:${u.id}">${esc(u.name)} (${u.ref_count})</option>`).join('')}</optgroup>` : ''}</select>
     </div>
     <div id="summary" class="small muted"></div>
-    <div class="card scroll"><table class="t"><thead><tr><th></th><th>Member</th><th>Booth</th><th>References</th><th>Status</th></tr></thead><tbody id="rows"></tbody></table></div>
+    <div class="card scroll"><table class="t"><thead><tr><th></th><th>Member</th><th>Booth</th><th>Reference</th><th>Status</th></tr></thead><tbody id="rows"></tbody></table></div>
     <div class="pager" id="pager"></div>`;
+  const drawGroups = () => $$('#groups .tab').forEach(t => t.classList.toggle('on', t.dataset.g === AM.group));
+  drawGroups();
+  $$('#groups .tab').forEach(t => { t.onclick = () => { AM.group = t.dataset.g; if (AM.group === 'others') { AM.ref = ''; $('#ref').value = ''; } AM.offset = 0; drawGroups(); load(); }; });
   $('#booth').value = AM.booth; $('#support').value = AM.support; $('#vote').value = AM.vote; $('#ref').value = AM.ref;
-  ['booth', 'support', 'vote', 'ref'].forEach(k => { $('#' + k).onchange = e => { AM[k] = e.target.value; AM.offset = 0; load(); }; });
+  ['booth', 'support', 'vote', 'ref'].forEach(k => { $('#' + k).onchange = e => {
+    AM[k] = e.target.value; AM.offset = 0;
+    if (k === 'ref' && AM.ref && AM.group === 'others') { AM.group = 'referenced'; drawGroups(); }
+    load(); }; });
   let t;
   $('#q').oninput = e => { clearTimeout(t); t = setTimeout(() => { AM.q = e.target.value; AM.offset = 0; load(); }, 300); };
   async function load() {
-    const p = new URLSearchParams({ scope: 'all', q: AM.q, booth_id: AM.booth, support: AM.support, vote: AM.vote, ref_user: AM.ref, offset: AM.offset, limit: 50 });
+    const p = new URLSearchParams({ scope: 'all', refgroup: AM.group, q: AM.q, booth_id: AM.booth, support: AM.support, vote: AM.vote, offset: AM.offset, limit: 50 });
+    if (AM.ref.startsWith('n:')) p.set('ref_name', AM.ref.slice(2));
+    if (AM.ref.startsWith('u:')) p.set('ref_user', AM.ref.slice(2));
     const d = await api('/api/members?' + p);
-    $('#summary').textContent = `${d.total} member${d.total === 1 ? '' : 's'}`;
+    $('#summary').textContent = `${d.total} member${d.total === 1 ? '' : 's'}${AM.group === 'others' ? ' · Others (no named reference)' : ''}`;
     $('#rows').innerHTML = d.rows.map(m => `<tr class="click" data-id="${m.id}"><td>${photo(m)}</td>
       <td><b>${esc(m.name)}</b><div class="small muted">${esc(m.membership_no)} · ${esc(m.mobile || '')}</div></td>
-      <td class="small">${esc(m.booth_name || '—')}</td><td class="small">${esc(m.reference_names || '—')}</td><td>${statusPills(m)}</td></tr>`).join('')
+      <td class="small">${esc(m.booth_name || '—')}</td>
+      <td class="small">${refList(m).map(r => `<span class="pill ref">${esc(r)}</span>`).join('') || '<span class="muted">Others</span>'}${m.reference_names ? `<div class="muted">Team: ${esc(m.reference_names)}</div>` : ''}</td>
+      <td>${statusPills(m)}</td></tr>`).join('')
       || '<tr><td colspan="5" class="muted">No members match.</td></tr>';
     $$('#rows tr[data-id]').forEach(tr => { tr.onclick = () => { location.hash = `#/m/${tr.dataset.id}`; }; });
     pager(d, off => { AM.offset = off; load(); });
   }
   await load();
+}
+
+// ---------- admin: references ----------
+async function renderReferences() {
+  const d = await api('/api/admin/references');
+  const T = d.totals || {};
+  const go = name => `#/admin/members?refname=${encodeURIComponent(name)}`;
+  app.innerHTML = `
+    <div class="row"><h1 class="grow">References</h1></div>
+    <div class="kpis">
+      <div class="kpi accent"><b>${n(T.referenced)}</b><span>Members with a reference</span></div>
+      <div class="kpi"><b>${d.rows.length}</b><span>Reference names</span></div>
+      <div class="kpi"><b>${n(T.others)}</b><span>Others (general list)</span></div>
+      <div class="kpi"><b>${n(T.others_voted)}</b><span>Others voted</span></div>
+    </div>
+    <h2>By reference <span class="small muted">· from Reference 1-3 in the member list</span></h2>
+    <div class="card scroll"><table class="t"><thead><tr><th>Reference</th><th class="num">Members</th><th class="num">Committed</th><th class="num">Voted</th><th>Turnout</th><th class="num">1st pref</th></tr></thead>
+      <tbody>${d.rows.map(r => `<tr class="click" data-name="${esc(r.name)}"><td><b>${esc(r.name)}</b></td><td class="num">${r.members}</td>
+        <td class="num">${n(r.committed)}</td><td class="num">${n(r.voted)}</td>
+        <td style="width:110px"><div class="bar"><i style="width:${pct(r.voted, r.members)}%"></i></div><div class="small muted">${pct(r.voted, r.members)}%</div></td>
+        <td class="num">${n(r.first_pref)}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">No references yet. Import the member list with Reference 1-3.</td></tr>'}</tbody></table></div>
+    <div class="card row"><div class="grow"><b>Others</b><div class="small muted">Members whose reference is "Others" — the general list, kept separate.</div></div>
+      <a class="btn small" href="#/admin/members?group=others">Open Others (${n(T.others)})</a></div>`;
+  $$('tr[data-name]').forEach(tr => { tr.onclick = () => { location.hash = go(tr.dataset.name); }; });
 }
 
 async function renderAdminMember(idParam) {
@@ -505,6 +553,8 @@ async function renderAdminMember(idParam) {
       <div class="grid2">${f('membership_no', 'Membership No.')}${f('name', 'Name')}${f('category', 'ACS/FCS')}${f('member_no', 'Member No.')}
         ${f('email', 'Email', 'email')}${f('mobile', 'Mobile No.', 'tel')}${f('in_practice', 'In Practice')}${f('photo_url', 'Photo URL', 'text')}
         ${f('city', 'City')}${f('state', 'State')}${f('pincode', 'PIN')}</div>
+      <div class="grid2">${f('ref1', 'Reference 1')}${f('ref2', 'Reference 2')}${f('ref3', 'Reference 3')}</div>
+      <p class="small muted" style="margin-top:-4px">Leave the references empty for "Others" (general list).</p>
       <label class="field"><span>Designation / Organisation / Address</span><textarea name="designation" style="min-height:60px">${esc(m.designation || '')}</textarea></label>
       <label class="field"><span>Polling booth / e-voting group</span><select name="booth_id"><option value="">— None —</option>
         ${booths.map(b => `<option value="${b.id}" ${b.id === m.booth_id ? 'selected' : ''}>${esc(b.name)}${b.kind === 'evoting' ? ' (e-voting)' : ''}</option>`).join('')}</select></label>
@@ -533,7 +583,7 @@ async function renderAdminMember(idParam) {
   $('#mf').onsubmit = async e => {
     e.preventDefault();
     const fd = new FormData(e.target);
-    const body = Object.fromEntries(['membership_no', 'category', 'member_no', 'in_practice', 'designation', 'name', 'email', 'mobile', 'city', 'state', 'pincode', 'photo_url', 'booth_id', 'support_status', 'notes'].map(k => [k, fd.get(k)]));
+    const body = Object.fromEntries(['ref1', 'ref2', 'ref3', 'membership_no', 'category', 'member_no', 'in_practice', 'designation', 'name', 'email', 'mobile', 'city', 'state', 'pincode', 'photo_url', 'booth_id', 'support_status', 'notes'].map(k => [k, fd.get(k)]));
     body.opted_out = !!fd.get('opted_out');
     body.references = refs.filter(r => r.user_id);
     try {
@@ -664,7 +714,7 @@ function renderImport() {
     ${box('booths', '1. Booth master', '<b>Booth No.</b> (unique), Venue, Address, City, State, PIN. Optional: Region (Delhi / Outside Delhi — worked out from City if left out), Type (booth / e-voting).',
       'Re-importing updates each booth by its Booth No.')}
     ${box('members', '2. NIRC member list', '<b>Name</b>, Mobile No., Reference 1, Reference 2, Reference 3, <b>Membership No.</b>, Email, ACS/FCS, Member No., In Practice, State, City, PIN, Voting Mode (Physical / E-voting), Booth No., Booth Venue, Member Photos URL. Optional: Designation / Organisation / Address, Support Status.',
-      'References are matched to team logins by username, full name or mobile number, so create the team logins (Team) first. Each member is linked to their booth by Booth No. from the booth master. Numbers not found there are listed after the import — add those booths, then import the members again.')}
+      'Reference 1-3 are saved as written; "Others" means no named reference (general list). A reference that is a team member\'s username, full name or mobile also puts the member on that person\'s list. Each member is linked to their booth by Booth No. from the booth master. Numbers not found there are listed after the import — add those booths, then import the members again.')}
     ${box('references', '3. References', '<b>Membership number</b>, <b>Reference</b> (team member\'s username or full name; several separated by commas), Relation.')}`;
   $$('button[data-type]').forEach(b => {
     b.onclick = async () => {

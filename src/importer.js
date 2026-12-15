@@ -149,6 +149,10 @@ function findUserByRef(ref) {
   return null;
 }
 
+// "Others" (or blank / NA) in a Reference column means no named reference: the member goes to the general list.
+const NO_REF = new Set(['', 'other', 'others', 'na', 'n/a', 'none', 'nil', '-', '--', '0']);
+const cleanRef = v => { const s = String(v || '').replace(/\s+/g, ' ').trim(); return NO_REF.has(s.toLowerCase()) ? null : s; };
+
 const SUPPORT = ['Committed', 'Leaning', 'Unknown', 'Not with us'];
 
 function importMembers(rows) {
@@ -160,11 +164,14 @@ function importMembers(rows) {
   const stats = { created: 0, updated: 0, skipped: 0, refsAdded: 0, noBooth: 0, unknownRefs: [], unknownBooths: [] };
   const sel = db.prepare('SELECT id FROM members WHERE membership_no = ?');
   const ins = db.prepare(`INSERT INTO members (membership_no, name, email, mobile, city, state, pincode, booth_id, photo_url, support_status,
-      category, member_no, in_practice, designation)
+      category, member_no, in_practice, designation, ref1, ref2, ref3)
     VALUES (@membership_no,@name,@email,@mobile,@city,@state,@pincode,@booth_id,@photo_url,@support_status,
-      @category,@member_no,@in_practice,@designation)`);
+      @category,@member_no,@in_practice,@designation,@ref1,@ref2,@ref3)`);
+  const hasRefCols = col.ref1 || col.ref2 || col.ref3 || col.references ? 1 : 0;
   const upd = db.prepare(`UPDATE members SET name=@name, email=@email, mobile=@mobile, city=@city, state=@state, pincode=@pincode,
     category=@category, member_no=@member_no, in_practice=@in_practice, designation=@designation,
+    ref1=CASE WHEN @hasRefCols THEN @ref1 ELSE ref1 END, ref2=CASE WHEN @hasRefCols THEN @ref2 ELSE ref2 END,
+    ref3=CASE WHEN @hasRefCols THEN @ref3 ELSE ref3 END,
     booth_id=@booth_id, photo_url=@photo_url, support_status=COALESCE(@support_status_upd, support_status), updated_at=datetime('now') WHERE id=@id`);
   const addRef = db.prepare('INSERT OR IGNORE INTO member_references (member_id, user_id) VALUES (?,?)');
   const g = (r, f) => (col[f] ? String(r[col[f]] || '').trim() : '');
@@ -195,6 +202,11 @@ function importMembers(rows) {
         booth_id, photo_url: g(r, 'photo_url') || null,
         category: category || null, member_no: member_no || null,
         in_practice: g(r, 'in_practice') || null, designation: g(r, 'designation') || null,
+        ...(() => {
+          const named = [...new Set(['ref1', 'ref2', 'ref3', 'references']
+            .flatMap(f => g(r, f).split(/[,;]/)).map(cleanRef).filter(Boolean))];
+          return { ref1: named[0] || null, ref2: named[1] || null, ref3: named.slice(2).join(', ') || null, hasRefCols };
+        })(),
         support_status: status || 'Unknown', support_status_upd: status,
       };
       const existing = sel.get(membership_no);
@@ -204,6 +216,7 @@ function importMembers(rows) {
       const refs = ['ref1', 'ref2', 'ref3', 'references'].map(f => g(r, f)).filter(Boolean).join(',');
       if (refs) {
         for (const ref of refs.split(/[,;/]/)) {
+          if (!cleanRef(ref)) continue;
           const u = findUserByRef(ref);
           if (u) { stats.refsAdded += addRef.run(memberId, u.id).changes; }
           else if (ref.trim() && !stats.unknownRefs.includes(ref.trim())) stats.unknownRefs.push(ref.trim());

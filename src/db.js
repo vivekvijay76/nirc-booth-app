@@ -134,8 +134,10 @@ CREATE TABLE IF NOT EXISTS audit_log (
 // Member list extras: ACS/FCS, Member No., In Practice, Designation / Organisation / Address.
 {
   const cols = db.prepare('PRAGMA table_info(members)').all().map(c => c.name);
-  for (const c of ['category', 'member_no', 'in_practice', 'designation']) if (!cols.includes(c)) db.exec(`ALTER TABLE members ADD COLUMN ${c} TEXT`);
+  for (const c of ['category', 'member_no', 'in_practice', 'designation', 'ref1', 'ref2', 'ref3']) if (!cols.includes(c)) db.exec(`ALTER TABLE members ADD COLUMN ${c} TEXT`);
 }
+// Reference 1-3 as written in the member list ("Others" is stored as empty = general list).
+const HAS_REF = "(COALESCE(m.ref1, '') != '' OR COALESCE(m.ref2, '') != '' OR COALESCE(m.ref3, '') != '')";
 
 // Default message templates (editable by admins in the app).
 const seedTpl = db.prepare('INSERT OR IGNORE INTO templates (key, lang, subject, body) VALUES (?,?,?,?)');
@@ -161,4 +163,4 @@ function audit(userId, action, detail) {
     .run(userId || null, action, detail ? JSON.stringify(detail) : null);
 }
 
-module.exports = { db, audit, DATA_DIR };
+module.exports = { db, audit, DATA_DIR, HAS_REF };
