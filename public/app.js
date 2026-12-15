@@ -406,7 +406,8 @@ async function renderMember(id) {
 
 // ---------- dashboard ----------
 const natural = (a, b) => String(a || '').localeCompare(String(b || ''), 'en', { numeric: true, sensitivity: 'base' });
-const BV = { filter: '', sort: 'number' };
+const BV = { filter: '', sort: 'number', evPage: 0 };
+const EV_PAGE = 10;
 // One table per booth type: booth, its team (votes each confirmed there) and turnout.
 function boothsSection(d) {
   const team = new Map();
@@ -444,8 +445,16 @@ function boothsSection(d) {
     <input type="search" id="bv-filter" placeholder="Filter by booth no., venue or team member" value="${esc(BV.filter)}" style="margin-bottom:8px">
     <div class="card scroll"><table class="t booths-t">${head('Booth')}
       <tbody>${booths.map(row).join('') || '<tr><td colspan="8" class="muted">No booths match.</td></tr>'}</tbody></table></div>
-    ${ev.length ? `<h2>E-voting cities</h2>
-    <div class="card scroll"><table class="t booths-t">${head('City')}<tbody>${ev.map(row).join('')}</tbody></table></div>` : ''}
+    ${ev.length ? (() => {
+      const pages = Math.ceil(ev.length / EV_PAGE);
+      BV.evPage = Math.min(BV.evPage, pages - 1);
+      const from = BV.evPage * EV_PAGE, to = Math.min(from + EV_PAGE, ev.length);
+      return `<h2>E-voting cities <span class="small muted">· ${ev.length} cities</span></h2>
+    <div class="card scroll"><table class="t booths-t">${head('City')}<tbody>${ev.slice(from, to).map(row).join('')}</tbody></table></div>
+    ${pages > 1 ? `<div class="pager"><button class="btn small" data-evpage="${BV.evPage - 1}" ${BV.evPage === 0 ? 'disabled' : ''}>← Previous</button>
+      <span class="small muted">${from + 1}–${to} of ${ev.length} · page ${BV.evPage + 1} of ${pages}</span>
+      <button class="btn small" data-evpage="${BV.evPage + 1}" ${BV.evPage >= pages - 1 ? 'disabled' : ''}>Next →</button></div>` : ''}`;
+    })() : ''}
     <p class="small muted">All figures count referenced voters only ("Others" are left out). "Confirmed at booth" counts votes cast at that booth; "Members voted" counts referenced members registered there who voted anywhere.</p>`;
 }
 
@@ -509,10 +518,11 @@ async function renderDash() {
     $$('tr[data-ref]').forEach(tr => { tr.onclick = () => { location.hash = `#/admin/members?group=&ref=u:${tr.dataset.ref}`; }; });
     const wireBooths = () => {
       $$('#booths-sec [data-booth]').forEach(td => { td.onclick = () => { location.hash = `#/admin/members?group=referenced&booth=${td.dataset.booth}`; }; });
-      $$('#booths-sec [data-sort]').forEach(bt => { bt.onclick = () => { BV.sort = bt.dataset.sort; $('#booths-sec').innerHTML = boothsSection(d); wireBooths(); }; });
+      $$('#booths-sec [data-sort]').forEach(bt => { bt.onclick = () => { BV.sort = bt.dataset.sort; BV.evPage = 0; $('#booths-sec').innerHTML = boothsSection(d); wireBooths(); }; });
+      $$('#booths-sec [data-evpage]').forEach(bt => { bt.onclick = () => { BV.evPage = Number(bt.dataset.evpage); $('#booths-sec').innerHTML = boothsSection(d); wireBooths(); }; });
       const inp = $('#bv-filter');
       inp.oninput = () => {
-        BV.filter = inp.value; const pos = inp.selectionStart;
+        BV.filter = inp.value; BV.evPage = 0; const pos = inp.selectionStart;
         $('#booths-sec').innerHTML = boothsSection(d); wireBooths();
         const again = $('#bv-filter'); again.focus(); again.setSelectionRange(pos, pos);
       };
