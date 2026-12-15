@@ -569,9 +569,10 @@ admin.get('/dashboard', (req, res) => {
       SUM(vote_status = 'Voted') AS voted,
       SUM(voted_mode = 'other') AS voted_elsewhere,
       SUM(voted_mode = 'evoting') AS voted_evoting,
-      SUM(${HAS_REF}) AS referenced,
-      SUM(${HAS_REF} AND vote_status = 'Voted') AS referenced_voted
-    FROM members m`);
+      SUM(vote_status = 'Voted' AND preference = 1) AS first_pref,
+      COUNT(*) AS referenced,
+      SUM(vote_status = 'Voted') AS referenced_voted
+    FROM members m WHERE ${HAS_REF}`);
   const prefs = db.prepare(`SELECT COALESCE(preference, -1) AS preference, COUNT(*) AS n FROM members
     WHERE vote_status = 'Voted' GROUP BY 1 ORDER BY 1`).all();
   const booths = db.prepare(`SELECT b.id, b.name, b.address, b.region, b.kind,

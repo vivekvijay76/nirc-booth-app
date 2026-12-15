@@ -444,15 +444,16 @@ async function renderDash() {
     const prefMax = Math.max(1, ...prefRows.map(r => r[1]));
     app.innerHTML = `
       <div class="row"><h1 class="grow">Live dashboard</h1><span class="live ${S.es && S.es.readyState === 1 ? '' : 'off'}" id="live">${S.es && S.es.readyState === 1 ? 'Live' : 'Connecting'}</span></div>
+      <p class="small muted" style="margin:-4px 0 8px">Figures below count referenced voters only ("Others" left out).</p>
       <div class="kpis">
         <div class="kpi accent"><b>${n(h.committed_voted)}</b><span>Committed members voted</span></div>
         <div class="kpi"><b>${pct(h.committed_voted, h.committed)}%</b><span>of ${n(h.committed)} committed</span></div>
         <div class="kpi"><b>${n(h.committed) - n(h.committed_voted)}</b><span>Committed, still pending</span></div>
-        <div class="kpi"><b>${n(h.voted)}</b><span>All confirmed votes</span></div>
-        <div class="kpi"><b>${n(prefMap[1])}</b><span>Gave 1st preference</span></div>
+        <div class="kpi"><b>${n(h.voted)}</b><span>Votes confirmed</span></div>
+        <div class="kpi"><b>${n(h.first_pref)}</b><span>Gave 1st preference</span></div>
         <div class="kpi"><b>${n(h.voted_elsewhere)}</b><span>Voted at another booth</span></div>
         <div class="kpi"><b>${n(h.voted_evoting)}</b><span>Voted by e-voting</span></div>
-        <div class="kpi accent"><b>${n(h.referenced_voted)} / ${n(h.referenced)}</b><span>Referenced members voted</span></div>
+        <div class="kpi accent"><b>${pct(h.referenced_voted, h.referenced)}%</b><span>Turnout · ${n(h.referenced_voted)} of ${n(h.referenced)} referenced</span></div>
       </div>
       ${d.mismatches ? `<div class="notice" style="margin-top:10px">${d.mismatches} member(s) have conflicting preference confirmations. Open them from Members to check.</div>` : ''}
 
