@@ -121,6 +121,17 @@ async function flushQueue() {
 window.addEventListener('online', flushQueue);
 setInterval(flushQueue, 30000);
 
+// ---------- sign out (top bar on every screen, and Account) ----------
+async function signOut() {
+  if (!confirm('Sign out of the team app?')) return;
+  await api('/api/logout', { method: 'POST' }).catch(() => {});
+  S.me = null; S.booths = null; S.users = null;
+  if (S.es) { S.es.close(); S.es = null; }
+  history.replaceState(null, '', '#/login');
+  renderLogin();
+}
+$('#signout').onclick = signOut;
+
 // ---------- shell ----------
 function nav() {
   const me = S.me;
@@ -588,10 +599,12 @@ async function renderAdminMembers() {
   if (qs.booth !== undefined) { AM.booth = qs.booth; AM.offset = 0; }
   if (qs.ref !== undefined) { AM.ref = qs.ref; AM.offset = 0; }
   if (qs.refname !== undefined) { AM.ref = 'n:' + qs.refname; AM.group = 'referenced'; AM.offset = 0; }
+  // Filters passed in a link apply once; clear them from the address so Back / refresh keep the user's own choice.
+  if (location.hash.includes('?')) history.replaceState(null, '', '#/admin/members');
   const [booths, users, refs] = await Promise.all([loadBooths(true), loadUsers(), api('/api/admin/references')]);
   const T = refs.totals || {};
   app.innerHTML = `
-    <div class="row"><h1 class="grow">Members</h1><a class="btn primary small" href="#/admin/m/new">Add member</a></div>
+    <div class="row"><h1 class="grow">Members</h1>${S.me.role === 'super_admin' ? '<a class="btn primary small" href="#/admin/m/new">Add member</a>' : ''}</div>
     <div class="tabs" id="groups">
       <button class="tab" data-g="referenced">Referenced <b>${n(T.referenced)}</b></button>
       <button class="tab" data-g="others">Others <b>${n(T.others)}</b></button>
@@ -665,6 +678,7 @@ async function renderReferences() {
 
 async function renderAdminMember(idParam) {
   const isNew = idParam === 'new';
+  if (isNew && S.me.role !== 'super_admin') { location.hash = '#/admin/members'; return; }
   const [booths, users] = await Promise.all([loadBooths(), loadUsers()]);
   const m = isNew ? { references: [], support_status: 'Unknown' } : await api(`/api/members/${idParam}`);
   const refs = m.references.map(r => ({ user_id: r.user_id, relation: r.relation || '' }));
@@ -890,18 +904,14 @@ function renderAccount() {
       <label class="field"><span>Current password</span><input type="password" name="current" autocomplete="current-password" required></label>
       <label class="field"><span>New password (8+ characters)</span><input type="password" name="next" autocomplete="new-password" required></label>
       <button class="btn primary" type="submit">Update password</button></form>
-    <button class="btn danger block" id="logout">Log out</button>`;
+    <button class="btn danger block" id="logout">Sign out</button>`;
   $('#pf').onsubmit = async e => {
     e.preventDefault();
     const fd = new FormData(e.target);
     try { await api('/api/me/password', { method: 'POST', body: { current: fd.get('current'), next: fd.get('next') } }); toast('Password updated.'); e.target.reset(); }
     catch (err) { toast(err.message, true); }
   };
-  $('#logout').onclick = async () => {
-    await api('/api/logout', { method: 'POST' }).catch(() => {});
-    S.me = null; if (S.es) { S.es.close(); S.es = null; }
-    location.hash = '#/login'; renderLogin();
-  };
+  $('#logout').onclick = signOut;
 }
 
 // ---------- start ----------

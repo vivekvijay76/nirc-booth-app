@@ -362,6 +362,7 @@ function saveReferences(memberId, refs) {
 }
 
 admin.post('/members', (req, res) => {
+  if (req.user.role !== 'super_admin') return bad(res, 'Only the super admin can add members.', 403);
   const d = memberPayload(req.body || {});
   if (!d.membership_no || !d.name) return bad(res, 'Membership number and name are required.');
   try {
