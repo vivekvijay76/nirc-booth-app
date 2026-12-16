@@ -5,7 +5,8 @@ require('dotenv').config();
 const { db } = require('../src/db');
 const { hashPassword } = require('../src/auth');
 
-const [username, password, ...nameParts] = process.argv.slice(2);
+const [rawUsername, password, ...nameParts] = process.argv.slice(2);
+const username = String(rawUsername || '').trim().toLowerCase();
 const name = nameParts.join(' ') || 'CS Suman Kumar Jha';
 if (!username || !password || password.length < 8) {
   console.error('Usage: npm run create-admin -- <username> <password (8+ chars)> "<Full name>"');

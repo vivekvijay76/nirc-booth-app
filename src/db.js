@@ -144,6 +144,10 @@ CREATE TABLE IF NOT EXISTS audit_log (
   const cols = db.prepare('PRAGMA table_info(members)').all().map(c => c.name);
   for (const c of ['category', 'member_no', 'in_practice', 'designation', 'ref1', 'ref2', 'ref3']) if (!cols.includes(c)) db.exec(`ALTER TABLE members ADD COLUMN ${c} TEXT`);
 }
+// Usernames are kept in small letters (login ignores capitals anyway).
+try { db.exec('UPDATE users SET username = LOWER(TRIM(username)) WHERE username COLLATE BINARY != LOWER(TRIM(username))'); }
+catch (e) { logger.error({ err: e }, 'Could not convert usernames to small letters (two logins differ only by spaces?)'); }
+
 // Reference 1-3 as written in the member list ("Others" is stored as empty = general list).
 const hasRef = a => `(COALESCE(${a}.ref1, '') != '' OR COALESCE(${a}.ref2, '') != '' OR COALESCE(${a}.ref3, '') != '')`;
 const HAS_REF = hasRef('m');

@@ -105,7 +105,7 @@ app.post('/api/login', (req, res) => {
   const { username, password } = req.body || {};
   if (!username || !password) return bad(res, 'Enter your username and password.');
   if (auth.throttle(`${req.ip}|${String(username).toLowerCase()}`)) return bad(res, 'Too many attempts. Try again in 15 minutes.', 429);
-  const u = db.prepare('SELECT * FROM users WHERE username = ?').get(String(username).trim());
+  const u = db.prepare('SELECT * FROM users WHERE username = ?').get(String(username).trim().toLowerCase());
   if (!u || !u.active || !auth.checkPassword(String(password), u.password_hash)) return bad(res, 'Wrong username or password.', 401);
   auth.createSession(res, u.id);
   audit(u.id, 'login');
@@ -500,12 +500,14 @@ admin.post('/users', (req, res) => {
   const b = req.body || {};
   if (!b.name || !b.username || !b.password) return bad(res, 'Name, username and password are required.');
   if (String(b.password).length < 8) return bad(res, 'Password must be at least 8 characters.');
+  const username = String(b.username).trim().toLowerCase();
+  if (/\s/.test(username)) return bad(res, 'Username cannot contain spaces.');
   const role = ['super_admin', 'admin', 'team'].includes(b.role) ? b.role : 'team';
   const err = checkRoleChange(req, role);
   if (err) return bad(res, err, 403);
   try {
     const id = db.prepare('INSERT INTO users (name, username, mobile, password_hash, role) VALUES (?,?,?,?,?)')
-      .run(b.name.trim(), b.username.trim(), b.mobile || null, auth.hashPassword(String(b.password)), role).lastInsertRowid;
+      .run(b.name.trim(), username, b.mobile || null, auth.hashPassword(String(b.password)), role).lastInsertRowid;
     saveRefNames(id, b.ref_names);
     if (Array.isArray(b.booth_ids)) {
       const ins = db.prepare('INSERT OR IGNORE INTO booth_assignments (user_id, booth_id) VALUES (?,?)');
@@ -525,6 +527,7 @@ admin.put('/users/:id', (req, res) => {
   const role = ['super_admin', 'admin', 'team'].includes(b.role) ? b.role : target.role;
   if (role !== target.role && req.user.role !== 'super_admin') return bad(res, 'Only the super admin can change roles.', 403);
   if (id === req.user.id && (b.active === false || role !== target.role)) return bad(res, 'You cannot deactivate or change your own role.');
+  if (b.password && req.user.role !== 'super_admin') return bad(res, 'Only the super admin can reset passwords.', 403);
   db.transaction(() => {
     db.prepare('UPDATE users SET name = COALESCE(?, name), mobile = ?, role = ?, active = ? WHERE id = ?')
       .run(b.name || null, b.mobile || null, role, b.active === false ? 0 : 1, id);
@@ -541,7 +544,19 @@ admin.put('/users/:id', (req, res) => {
       b.booth_ids.forEach(bid => ins.run(id, Number(bid)));
     }
   })();
-  audit(req.user.id, 'user_edit', { user: id });
+  audit(req.user.id, b.password ? 'user_edit_password_reset' : 'user_edit', { user: id });
+  res.json({ ok: true });
+});
+
+// Super admin only. Vote confirmations and contact history stay; they just lose the person's name.
+admin.delete('/users/:id', (req, res) => {
+  if (req.user.role !== 'super_admin') return bad(res, 'Only the super admin can delete users.', 403);
+  const id = Number(req.params.id);
+  if (id === req.user.id) return bad(res, 'You cannot delete your own login.');
+  const u = db.prepare('SELECT name, username, role FROM users WHERE id = ?').get(id);
+  if (!u) return bad(res, 'User not found.', 404);
+  db.prepare('DELETE FROM users WHERE id = ?').run(id);
+  audit(req.user.id, 'user_delete', { user: id, name: u.name, username: u.username, role: u.role });
   res.json({ ok: true });
 });
 
@@ -672,7 +687,7 @@ app.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
 if (process.env.INIT_ADMIN_USER && process.env.INIT_ADMIN_PASSWORD &&
     !db.prepare("SELECT 1 FROM users WHERE role = 'super_admin'").get()) {
   db.prepare("INSERT INTO users (name, username, password_hash, role) VALUES (?,?,?,'super_admin')")
-    .run(process.env.INIT_ADMIN_NAME || 'CS Suman Kumar Jha', process.env.INIT_ADMIN_USER, auth.hashPassword(process.env.INIT_ADMIN_PASSWORD));
+    .run(process.env.INIT_ADMIN_NAME || 'CS Suman Kumar Jha', process.env.INIT_ADMIN_USER.trim().toLowerCase(), auth.hashPassword(process.env.INIT_ADMIN_PASSWORD));
   logger.info({ username: process.env.INIT_ADMIN_USER }, 'created super admin');
 }
 

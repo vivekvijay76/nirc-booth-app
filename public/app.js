@@ -211,7 +211,7 @@ function renderLogin() {
     e.preventDefault();
     const f = new FormData(e.target);
     try {
-      await api('/api/login', { method: 'POST', body: { username: f.get('username'), password: f.get('password') } });
+      await api('/api/login', { method: 'POST', body: { username: String(f.get('username')).trim().toLowerCase(), password: f.get('password') } });
       S.me = null;
       location.hash = '#/';
       route();
@@ -833,18 +833,26 @@ function userModal(u, booths, refRows) {
   const card = modal(`<h2 style="margin-top:0">${u.id ? 'Edit ' + esc(u.name) : 'Add team member'}</h2>
     <form id="uf">
       <div class="grid2"><label class="field"><span>Full name</span><input name="name" type="text" value="${esc(u.name || '')}" required></label>
-        <label class="field"><span>Username</span><input name="username" type="text" autocapitalize="none" value="${esc(u.username || '')}" ${u.id ? 'disabled' : 'required'}></label>
+        <label class="field"><span>Username (small letters)</span><input name="username" type="text" autocapitalize="none" spellcheck="false" value="${esc(u.username || '')}" ${u.id ? 'disabled' : 'required'}></label>
         <label class="field"><span>Mobile</span><input name="mobile" type="tel" value="${esc(u.mobile || '')}"></label>
         <label class="field"><span>Role</span><select name="role" ${superA ? '' : 'disabled'}>
           <option value="team" ${u.role === 'team' ? 'selected' : ''}>Team member</option><option value="admin" ${u.role === 'admin' ? 'selected' : ''}>Admin</option><option value="super_admin" ${u.role === 'super_admin' ? 'selected' : ''}>Super admin</option></select></label>
-        <label class="field"><span>${u.id ? 'New password (leave blank to keep)' : 'Password (8+ characters)'}</span><input name="password" type="text" autocomplete="new-password" ${u.id ? '' : 'required'}></label></div>
+        ${!u.id || superA ? `<label class="field"><span>${u.id ? 'Reset password (leave blank to keep)' : 'Password (8+ characters)'}</span><input name="password" type="text" autocomplete="new-password" ${u.id ? '' : 'required'}></label>` : ''}</div>
       ${u.id ? `<label class="field" style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="active" ${u.active ? 'checked' : ''}> Login active</label>` : ''}
       <label class="field"><span>Assigned booths and e-voting groups</span><input type="search" id="bfilter" placeholder="Filter booths…"></label>
       <div class="checklist" id="blist">${booths.map(b => `<label data-name="${esc(b.name.toLowerCase())}"><input type="checkbox" value="${b.id}" ${assigned.has(b.id) ? 'checked' : ''}> ${esc(b.name)}${b.kind === 'evoting' ? ' <span class="pill ev">E-voting</span>' : ''}</label>`).join('') || '<p class="small muted">No booths yet.</p>'}</div>
       <label class="field" style="margin-top:12px"><span>Reference lists (their voters show in My list → My references)</span><input type="search" id="rfilter" placeholder="Filter reference lists…"></label>
       <div class="checklist" id="rlist">${refNames.map(r => `<label data-name="${esc(lc(r.name))}"><input type="checkbox" value="${esc(r.name)}" ${myRefs.has(lc(r.name)) ? 'checked' : ''}> ${esc(r.name)} <span class="small muted">(${n(r.members)})</span></label>`).join('') || '<p class="small muted">No reference lists yet. Import the member list with Reference 1-3.</p>'}</div>
-      <div class="row" style="margin-top:12px"><button class="btn primary grow" type="submit">Save</button><button type="button" class="btn" data-close>Cancel</button></div>
+      <div class="row" style="margin-top:12px"><button class="btn primary grow" type="submit">Save</button>${u.id && superA && u.id !== S.me.id ? '<button type="button" class="btn danger" id="udel">Delete user</button>' : ''}<button type="button" class="btn" data-close>Cancel</button></div>
     </form>`);
+  const un = card.querySelector('input[name=username]');
+  if (!u.id) un.oninput = () => { const p = un.selectionStart; un.value = un.value.toLowerCase().replace(/\s/g, ''); un.setSelectionRange(p, p); };
+  const del = card.querySelector('#udel');
+  if (del) del.onclick = async () => {
+    if (!confirm(`Delete the login of ${u.name} (${u.username})? They can no longer log in. Votes they confirmed stay recorded. This cannot be undone.`)) return;
+    try { await api(`/api/admin/users/${u.id}`, { method: 'DELETE' }); closeModal(); toast('User deleted.'); S.users = null; renderTeam(); }
+    catch (err) { toast(err.message, true); }
+  };
   const filterList = (input, list) => { card.querySelector(input).oninput = e => {
     const q = e.target.value.toLowerCase();
     $$(list + ' label').forEach(l => { l.style.display = l.dataset.name.includes(q) ? '' : 'none'; });
@@ -857,7 +865,7 @@ function userModal(u, booths, refRows) {
     const body = { name: fd.get('name'), mobile: fd.get('mobile'), password: fd.get('password') || undefined,
       booth_ids: $$('#blist input:checked').map(i => Number(i.value)), ref_names: $$('#rlist input:checked').map(i => i.value) };
     if (superA) body.role = fd.get('role');
-    if (u.id) body.active = !!fd.get('active'); else body.username = fd.get('username');
+    if (u.id) body.active = !!fd.get('active'); else body.username = String(fd.get('username')).trim().toLowerCase();
     try {
       await api(u.id ? `/api/admin/users/${u.id}` : '/api/admin/users', { method: u.id ? 'PUT' : 'POST', body });
       closeModal(); toast('Saved.'); S.users = null; renderTeam();
