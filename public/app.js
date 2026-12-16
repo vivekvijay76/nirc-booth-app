@@ -819,7 +819,7 @@ async function renderTeam() {
   const [users, booths, refs] = await Promise.all([loadUsers(true), loadBooths(true), api('/api/admin/references')]);
   const roleName = { super_admin: 'Super admin', admin: 'Admin', team: 'Team' };
   app.innerHTML = `
-    <div class="row"><h1 class="grow">Team</h1><button class="btn primary small" id="add">Add team member</button></div>
+    <div class="row"><h1 class="grow">Team</h1>${S.me.role === 'super_admin' ? '<a class="btn small" href="/api/admin/users/export" download>Export users</a> ' : ''}<button class="btn primary small" id="add">Add team member</button></div>
     <p class="small muted">A team member can be posted at booths, coordinate e-voting cities, and follow reference lists — all on one login.</p>
     <div class="card scroll"><table class="t"><thead><tr><th>Name</th><th>Role</th><th>Booths / e-voting</th><th>Reference lists</th><th class="num">Reference voters</th></tr></thead>
       <tbody>${users.map(u => `<tr class="click" data-id="${u.id}"><td><b>${esc(u.name)}</b>${u.active ? '' : ' <span class="pill">Disabled</span>'}<div class="small muted">${esc(u.username)} · ${esc(u.mobile || '')}</div></td>

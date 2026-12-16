@@ -482,6 +482,32 @@ admin.post('/cities/evoting', (req, res) => {
   res.json({ ok: true, moved: r.changes, booth_id: groupId });
 });
 
+// Super admin only: download all logins as an Excel file (Name, Mobile No., User Name).
+admin.get('/users/export', async (req, res, next) => {
+  if (req.user.role !== 'super_admin') return bad(res, 'Only the super admin can export users.', 403);
+  try {
+    const rows = db.prepare(`SELECT name, mobile, username FROM users ORDER BY TRIM(name) COLLATE NOCASE, username`).all();
+    const ExcelJS = require('exceljs');
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet('Users');
+    ws.columns = [
+      { header: 'Name', key: 'name', width: 30 },
+      { header: 'Mobile No.', key: 'mobile', width: 16, style: { numFmt: '@' } },
+      { header: 'User Name', key: 'username', width: 22 },
+    ];
+    ws.getRow(1).font = { bold: true };
+    ws.views = [{ state: 'frozen', ySplit: 1 }];
+    rows.forEach(r => ws.addRow({ name: r.name, mobile: String(r.mobile || ''), username: r.username }));
+    audit(req.user.id, 'users_export', { count: rows.length });
+    const day = new Date().toISOString().slice(0, 10);
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="users-${day}.xlsx"`);
+    res.setHeader('Cache-Control', 'no-store');
+    await wb.xlsx.write(res);
+    res.end();
+  } catch (e) { next(e); }
+});
+
 admin.get('/users', (req, res) => {
   res.json(db.prepare(`SELECT u.id, u.name, u.username, u.mobile, u.role, u.target, u.active,
       (SELECT group_concat(booth_id) FROM booth_assignments a WHERE a.user_id = u.id) AS booth_ids,
