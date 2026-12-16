@@ -10,6 +10,10 @@ const { db, audit, DATA_DIR, HAS_REF, hasRef, pollDay, POLL_DATE_TEXT } = requir
 const auth = require('./auth');
 const importer = require('./importer');
 const { sendMail, mailEnabled } = require('./mail');
+const { logger } = require('./logger');
+
+process.on('uncaughtException', (err) => { logger.fatal({ err }, 'uncaught exception'); setTimeout(() => process.exit(1), 500); });
+process.on('unhandledRejection', (err) => { logger.error({ err }, 'unhandled promise rejection'); });
 
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
@@ -301,7 +305,7 @@ app.post('/api/members/:id/confirm', auth.requireAuth, wrap(async (req, res) => 
       if (email.sent) db.prepare("INSERT INTO contact_log (member_id, user_id, channel, purpose) VALUES (?,?,'email','thankyou')").run(id, req.user.id);
     } catch (e) {
       email = { error: 'Thank-you email could not be sent.' };
-      console.error('mail error', e.message);
+      logger.error({ err: e, memberId: id, userId: req.user.id }, 'thank-you email failed');
     }
   }
   res.json({ ok: true, second, mismatch, email });
@@ -646,7 +650,7 @@ app.use(express.static(pub, { index: 'index.html', maxAge: '1h' }));
 app.get('*', (req, res) => res.sendFile(path.join(pub, 'index.html')));
 
 app.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
-  console.error(err);
+  logger.error({ err, method: req.method, url: req.originalUrl, userId: req.user && req.user.id }, 'request failed');
   if (res.headersSent) return;
   bad(res, err.message && err.message.length < 200 ? err.message : 'Something went wrong.', 500);
 });
@@ -656,7 +660,7 @@ if (process.env.INIT_ADMIN_USER && process.env.INIT_ADMIN_PASSWORD &&
     !db.prepare("SELECT 1 FROM users WHERE role = 'super_admin'").get()) {
   db.prepare("INSERT INTO users (name, username, password_hash, role) VALUES (?,?,?,'super_admin')")
     .run(process.env.INIT_ADMIN_NAME || 'CS Suman Kumar Jha', process.env.INIT_ADMIN_USER, auth.hashPassword(process.env.INIT_ADMIN_PASSWORD));
-  console.log(`Created super admin "${process.env.INIT_ADMIN_USER}".`);
+  logger.info({ username: process.env.INIT_ADMIN_USER }, 'created super admin');
 }
 
-app.listen(PORT, process.env.HOST || '127.0.0.1', () => console.log(`NIRC booth app on http://${process.env.HOST || '127.0.0.1'}:${PORT}`));
+app.listen(PORT, process.env.HOST || '127.0.0.1', () => logger.info(`NIRC booth app on http://${process.env.HOST || '127.0.0.1'}:${PORT}`));

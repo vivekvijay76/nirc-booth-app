@@ -86,6 +86,7 @@ Headings are matched loosely. Re-importing updates booths by Booth No. and membe
 | --- | --- |
 | Status | `sudo systemctl status nirc-booth-app` |
 | Live logs | `sudo journalctl -u nirc-booth-app -f` |
+| Log files | `/var/lib/nirc-booth-app/logs/app.N.log` (JSON lines; pretty-print with `npx pino-pretty < file`) |
 | Restart | `sudo systemctl restart nirc-booth-app` |
 | Reset/create a super admin | `cd /opt/nirc-booth-app && sudo -u nircapp node scripts/create-admin.js suman 'NewPassword' "CS Suman Kumar Jha"` |
 | Install a new version | upload the zip to `/root/`, then `sudo bash /opt/nirc-booth-app/deploy/update.sh /root/nirc-booth-app.zip` |

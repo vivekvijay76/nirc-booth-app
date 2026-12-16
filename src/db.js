@@ -2,6 +2,7 @@
 const path = require('path');
 const fs = require('fs');
 const Database = require('better-sqlite3');
+const { logger } = require('./logger');
 
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, '..', 'data');
 fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -128,7 +129,7 @@ CREATE TABLE IF NOT EXISTS audit_log (
   for (const c of ['venue', 'state', 'pincode']) if (!cols.includes(c)) db.exec(`ALTER TABLE booths ADD COLUMN ${c} TEXT`);
   db.exec(`UPDATE booths SET code = NULLIF(TRIM(code), '') WHERE code IS NOT NULL AND TRIM(code) != code OR code = ''`);
   try { db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_booths_code ON booths(code COLLATE NOCASE)'); }
-  catch (e) { console.error('Booth No. is not unique in existing data; fix duplicates in Booths:', e.message); }
+  catch (e) { logger.error({ err: e }, 'Booth No. is not unique in existing data; fix duplicates in Booths'); }
 }
 
 // Member list extras: ACS/FCS, Member No., In Practice, Designation / Organisation / Address.
