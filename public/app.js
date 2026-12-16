@@ -618,7 +618,7 @@ async function renderAdminMembers() {
       <select id="polldate" style="grid-column:1/-1">${POLL_OPTS}</select>
       <select id="ref" style="grid-column:1/-1"><option value="">Any reference</option>
         <optgroup label="Reference (from member list)">${refs.rows.map(r => `<option value="n:${esc(r.name)}">${esc(r.name)} (${r.members})</option>`).join('')}</optgroup>
-        ${users.some(u => u.ref_count) ? `<optgroup label="Team member follow-up">${users.filter(u => u.ref_count).map(u => `<option value="u:${u.id}">${esc(u.name)} (${u.ref_count})</option>`).join('')}</optgroup>` : ''}</select>
+        ${users.some(u => u.ref_count) ? `<optgroup label="Team member follow-up">${users.filter(u => u.ref_count).sort((a, b) => a.name.trim().localeCompare(b.name.trim(), 'en', { sensitivity: 'base' })).map(u => `<option value="u:${u.id}">${esc(u.name)} (${u.ref_count})</option>`).join('')}</optgroup>` : ''}</select>
     </div>
     <div id="summary" class="small muted"></div>
     <div class="card scroll"><table class="t"><thead><tr><th></th><th>Member</th><th>Booth</th><th>Reference</th><th>Status</th></tr></thead><tbody id="rows"></tbody></table></div>

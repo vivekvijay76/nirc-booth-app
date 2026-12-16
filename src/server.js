@@ -563,7 +563,7 @@ admin.get('/references', (req, res) => {
       SUM(m.vote_status = 'Voted') AS voted,
       SUM(m.preference = 1) AS first_pref
     FROM r JOIN members m ON m.id = r.id
-    GROUP BY r.ref COLLATE NOCASE ORDER BY members DESC, name`).all();
+    GROUP BY r.ref COLLATE NOCASE ORDER BY TRIM(name) COLLATE NOCASE, name`).all();
   const totals = db.prepare(`SELECT SUM(${HAS_REF}) AS referenced, SUM(NOT ${HAS_REF}) AS others,
       SUM(NOT ${HAS_REF} AND vote_status = 'Voted') AS others_voted, SUM(NOT ${HAS_REF} AND support_status = 'Committed') AS others_committed
     FROM members m`).get();
