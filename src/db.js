@@ -83,6 +83,13 @@ CREATE TABLE IF NOT EXISTS member_references (
 );
 CREATE INDEX IF NOT EXISTS idx_refs_user ON member_references(user_id);
 
+-- Reference lists a team login follows: every member whose Reference 1-3 is one of these names.
+CREATE TABLE IF NOT EXISTS user_ref_names (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  ref_name TEXT NOT NULL COLLATE NOCASE,
+  PRIMARY KEY (user_id, ref_name)
+);
+
 CREATE TABLE IF NOT EXISTS confirmations (
   id INTEGER PRIMARY KEY,
   member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
@@ -140,6 +147,15 @@ CREATE TABLE IF NOT EXISTS audit_log (
 // Reference 1-3 as written in the member list ("Others" is stored as empty = general list).
 const hasRef = a => `(COALESCE(${a}.ref1, '') != '' OR COALESCE(${a}.ref2, '') != '' OR COALESCE(${a}.ref3, '') != '')`;
 const HAS_REF = hasRef('m');
+// A user's reference voters (members aliased m): tagged to them one by one, or on one of their reference lists.
+// `u` is the SQL for the user id, e.g. '@uid' or 'u.id'.
+const myRefs = u => `(m.id IN (SELECT member_id FROM member_references WHERE user_id = ${u})
+  OR EXISTS (SELECT 1 FROM user_ref_names n WHERE n.user_id = ${u} AND n.ref_name IN (TRIM(m.ref1), TRIM(m.ref2), TRIM(m.ref3))))`;
+// The same, for all users at once as (user_id, member_id) pairs: one pass over members, for counts and the leaderboard.
+const REF_PAIRS = `SELECT user_id, member_id FROM member_references
+  UNION SELECT n.user_id, m.id FROM members m JOIN user_ref_names n ON n.ref_name = TRIM(m.ref1)
+  UNION SELECT n.user_id, m.id FROM members m JOIN user_ref_names n ON n.ref_name = TRIM(m.ref2)
+  UNION SELECT n.user_id, m.id FROM members m JOIN user_ref_names n ON n.ref_name = TRIM(m.ref3)`;
 // Polling day by centre: Delhi & Gurugram vote on 17 or 18 Dec, every other centre on 18 Dec only.
 const pollDay = b => `(CASE WHEN ${b}.id IS NULL THEN NULL WHEN ${b}.kind = 'evoting' THEN 'evoting'
   WHEN ${b}.city LIKE '%delhi%' OR ${b}.state LIKE '%delhi%' OR ${b}.city LIKE '%gurugram%' OR ${b}.city LIKE '%gurgaon%' THEN '17-18'
@@ -170,4 +186,4 @@ function audit(userId, action, detail) {
     .run(userId || null, action, detail ? JSON.stringify(detail) : null);
 }
 
-module.exports = { db, audit, DATA_DIR, HAS_REF, hasRef, pollDay, POLL_DATE_TEXT };
+module.exports = { db, audit, DATA_DIR, HAS_REF, hasRef, myRefs, REF_PAIRS, pollDay, POLL_DATE_TEXT };

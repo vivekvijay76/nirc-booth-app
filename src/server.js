@@ -6,7 +6,7 @@ const crypto = require('crypto');
 const express = require('express');
 const helmet = require('helmet');
 const multer = require('multer');
-const { db, audit, DATA_DIR, HAS_REF, hasRef, pollDay, POLL_DATE_TEXT } = require('./db');
+const { db, audit, DATA_DIR, HAS_REF, hasRef, myRefs, REF_PAIRS, pollDay, POLL_DATE_TEXT } = require('./db');
 const auth = require('./auth');
 const importer = require('./importer');
 const { sendMail, mailEnabled } = require('./mail');
@@ -57,9 +57,8 @@ setInterval(() => { for (const c of clients) c.write(': ping\n\n'); }, 25000).un
 // ---------- Helpers ----------
 function canAccess(user, memberId) {
   if (auth.isAdmin(user)) return true;
-  return !!db.prepare(`SELECT 1 FROM members m WHERE m.id = ? AND (
-      m.booth_id IN (SELECT booth_id FROM booth_assignments WHERE user_id = ?)
-      OR m.id IN (SELECT member_id FROM member_references WHERE user_id = ?))`).get(memberId, user.id, user.id);
+  return !!db.prepare(`SELECT 1 FROM members m WHERE m.id = @id AND (
+      m.booth_id IN (SELECT booth_id FROM booth_assignments WHERE user_id = @uid) OR ${myRefs('@uid')})`).get({ id: memberId, uid: user.id });
 }
 
 const MEMBER_SELECT = `
@@ -81,9 +80,20 @@ function getMember(id, userId) {
     JOIN users u ON u.id = r.user_id WHERE r.member_id = ? ORDER BY u.name`).all(id);
   if (userId) {
     m.my_booth = !!db.prepare('SELECT 1 FROM booth_assignments WHERE user_id = ? AND booth_id = ?').get(userId, m.booth_id);
-    m.my_ref = !!db.prepare('SELECT 1 FROM member_references WHERE user_id = ? AND member_id = ?').get(userId, id);
+    m.my_ref = !!db.prepare(`SELECT 1 FROM members m WHERE m.id = @id AND ${myRefs('@uid')}`).get({ id, uid: userId });
   }
   return m;
+}
+
+function refNamesOf(userId) {
+  return db.prepare('SELECT ref_name FROM user_ref_names WHERE user_id = ? ORDER BY TRIM(ref_name) COLLATE NOCASE').all(userId).map(r => r.ref_name);
+}
+
+function saveRefNames(userId, names) {
+  if (!Array.isArray(names)) return;
+  db.prepare('DELETE FROM user_ref_names WHERE user_id = ?').run(userId);
+  const ins = db.prepare('INSERT OR IGNORE INTO user_ref_names (user_id, ref_name) VALUES (?,?)');
+  for (const n of names) { const t = String(n || '').trim(); if (t) ins.run(userId, t); }
 }
 
 function renderTemplate(text, vars) {
@@ -108,8 +118,9 @@ app.get('/api/me', auth.requireAuth, (req, res) => {
   const u = req.user;
   const booths = db.prepare(`SELECT b.id, b.name, b.address, b.kind FROM booth_assignments a JOIN booths b ON b.id = a.booth_id
     WHERE a.user_id = ? ORDER BY b.kind, b.name`).all(u.id);
-  const refCount = db.prepare('SELECT COUNT(*) AS n FROM member_references WHERE user_id = ?').get(u.id).n;
-  res.json({ ...u, isAdmin: auth.isAdmin(u), booths, refCount, mailEnabled: mailEnabled(), undoMinutes: UNDO_MINUTES,
+  const refCount = db.prepare(`SELECT COUNT(*) AS n FROM members m WHERE ${myRefs('@uid')}`).get({ uid: u.id }).n;
+  const refNames = refNamesOf(u.id);
+  res.json({ ...u, isAdmin: auth.isAdmin(u), booths, refCount, refNames, mailEnabled: mailEnabled(), undoMinutes: UNDO_MINUTES,
     candidate: process.env.CANDIDATE_NAME || 'CS Suman Kumar Jha' });
 });
 
@@ -134,9 +145,8 @@ app.get('/api/members', auth.requireAuth, (req, res) => {
   if (!admin || scope !== 'all') {
     params.uid = u.id;
     if (scope === 'booth') where.push('m.booth_id IN (SELECT booth_id FROM booth_assignments WHERE user_id = @uid)');
-    else if (scope === 'ref') where.push('m.id IN (SELECT member_id FROM member_references WHERE user_id = @uid)');
-    else where.push(`(m.booth_id IN (SELECT booth_id FROM booth_assignments WHERE user_id = @uid)
-      OR m.id IN (SELECT member_id FROM member_references WHERE user_id = @uid))`);
+    else if (scope === 'ref') where.push(myRefs('@uid'));
+    else where.push(`(m.booth_id IN (SELECT booth_id FROM booth_assignments WHERE user_id = @uid) OR ${myRefs('@uid')})`);
   }
   if (req.query.q) {
     params.q = `%${String(req.query.q).trim()}%`;
@@ -150,8 +160,8 @@ app.get('/api/members', auth.requireAuth, (req, res) => {
   if (req.query.refgroup === 'referenced') where.push(HAS_REF);
   if (req.query.refgroup === 'others') where.push(`NOT ${HAS_REF}`);
   if (req.query.ref_name) {
-    params.rn = String(req.query.ref_name);
-    where.push('(m.ref1 = @rn COLLATE NOCASE OR m.ref2 = @rn COLLATE NOCASE OR m.ref3 = @rn COLLATE NOCASE)');
+    params.rn = String(req.query.ref_name).trim();
+    where.push('(TRIM(m.ref1) = @rn COLLATE NOCASE OR TRIM(m.ref2) = @rn COLLATE NOCASE OR TRIM(m.ref3) = @rn COLLATE NOCASE)');
   }
   if (req.query.vote === 'pending') where.push("m.vote_status = 'Not voted'");
   if (req.query.vote === 'voted') where.push("m.vote_status = 'Voted'");
@@ -159,7 +169,7 @@ app.get('/api/members', auth.requireAuth, (req, res) => {
   if (req.query.booth_id) { params.booth = Number(req.query.booth_id); where.push('m.booth_id = @booth'); }
   if (req.query.ref_user && admin) {
     params.refu = Number(req.query.ref_user);
-    where.push('m.id IN (SELECT member_id FROM member_references WHERE user_id = @refu)');
+    where.push(myRefs('@refu'));
   }
 
   const limit = Math.min(Number(req.query.limit) || 50, PAGE_MAX);
@@ -171,8 +181,8 @@ app.get('/api/members', auth.requireAuth, (req, res) => {
       m.vote_status = 'Voted', m.name LIMIT @limit OFFSET @offset`).all({ ...params, limit, offset });
   if (!admin || scope !== 'all') {
     const myBooths = new Set(db.prepare('SELECT booth_id FROM booth_assignments WHERE user_id = ?').all(u.id).map(r => r.booth_id));
-    const myRefs = new Set(db.prepare('SELECT member_id FROM member_references WHERE user_id = ?').all(u.id).map(r => r.member_id));
-    rows.forEach(r => { r.my_booth = myBooths.has(r.booth_id); r.my_ref = myRefs.has(r.id); });
+    const mine = new Set(db.prepare(`SELECT m.id FROM members m WHERE ${myRefs('@uid')}`).all({ uid: u.id }).map(r => r.id));
+    rows.forEach(r => { r.my_booth = myBooths.has(r.booth_id); r.my_ref = mine.has(r.id); });
   }
   res.json({ total, limit, offset, rows });
 });
@@ -476,8 +486,9 @@ admin.get('/users', (req, res) => {
   res.json(db.prepare(`SELECT u.id, u.name, u.username, u.mobile, u.role, u.target, u.active,
       (SELECT group_concat(booth_id) FROM booth_assignments a WHERE a.user_id = u.id) AS booth_ids,
       (SELECT group_concat(b.name, ', ') FROM booth_assignments a JOIN booths b ON b.id = a.booth_id WHERE a.user_id = u.id) AS booth_names,
-      (SELECT COUNT(*) FROM member_references r WHERE r.user_id = u.id) AS ref_count
-    FROM users u ORDER BY u.role, u.name`).all());
+      COALESCE(rc.n, 0) AS ref_count
+    FROM users u LEFT JOIN (SELECT user_id, COUNT(*) AS n FROM (${REF_PAIRS}) GROUP BY user_id) rc ON rc.user_id = u.id
+    ORDER BY u.role, u.name`).all().map(u => ({ ...u, ref_names: refNamesOf(u.id) })));
 });
 
 function checkRoleChange(req, role) {
@@ -493,8 +504,9 @@ admin.post('/users', (req, res) => {
   const err = checkRoleChange(req, role);
   if (err) return bad(res, err, 403);
   try {
-    const id = db.prepare('INSERT INTO users (name, username, mobile, password_hash, role, target) VALUES (?,?,?,?,?,?)')
-      .run(b.name.trim(), b.username.trim(), b.mobile || null, auth.hashPassword(String(b.password)), role, Number(b.target) || 0).lastInsertRowid;
+    const id = db.prepare('INSERT INTO users (name, username, mobile, password_hash, role) VALUES (?,?,?,?,?)')
+      .run(b.name.trim(), b.username.trim(), b.mobile || null, auth.hashPassword(String(b.password)), role).lastInsertRowid;
+    saveRefNames(id, b.ref_names);
     if (Array.isArray(b.booth_ids)) {
       const ins = db.prepare('INSERT OR IGNORE INTO booth_assignments (user_id, booth_id) VALUES (?,?)');
       b.booth_ids.forEach(bid => ins.run(id, Number(bid)));
@@ -514,8 +526,9 @@ admin.put('/users/:id', (req, res) => {
   if (role !== target.role && req.user.role !== 'super_admin') return bad(res, 'Only the super admin can change roles.', 403);
   if (id === req.user.id && (b.active === false || role !== target.role)) return bad(res, 'You cannot deactivate or change your own role.');
   db.transaction(() => {
-    db.prepare('UPDATE users SET name = COALESCE(?, name), mobile = ?, role = ?, target = ?, active = ? WHERE id = ?')
-      .run(b.name || null, b.mobile || null, role, Number(b.target) || 0, b.active === false ? 0 : 1, id);
+    db.prepare('UPDATE users SET name = COALESCE(?, name), mobile = ?, role = ?, active = ? WHERE id = ?')
+      .run(b.name || null, b.mobile || null, role, b.active === false ? 0 : 1, id);
+    saveRefNames(id, b.ref_names);
     if (b.password) {
       if (String(b.password).length < 8) throw new Error('Password must be at least 8 characters.');
       db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(auth.hashPassword(String(b.password)), id);
@@ -600,7 +613,7 @@ admin.get('/dashboard', (req, res) => {
       COUNT(m.id) AS tagged,
       SUM(m.vote_status = 'Voted') AS voted,
       SUM(m.preference = 1) AS first_pref
-    FROM users u JOIN member_references r ON r.user_id = u.id JOIN members m ON m.id = r.member_id AND ${HAS_REF}
+    FROM users u JOIN (${REF_PAIRS}) p ON p.user_id = u.id JOIN members m ON m.id = p.member_id AND ${HAS_REF}
     GROUP BY u.id ORDER BY voted DESC, tagged DESC`).all();
   const mismatches = one(`SELECT COUNT(DISTINCT c.member_id) AS n FROM confirmations c JOIN members m ON m.id = c.member_id
     WHERE c.undone = 0 AND c.is_primary = 0 AND c.preference IS NOT NULL AND m.preference IS NOT NULL AND c.preference != m.preference`).n;

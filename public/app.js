@@ -139,7 +139,8 @@ function nav() {
   const items = [];
   if (me.isAdmin) items.push(['#/dash', 'Dashboard'], ['#/admin/references', 'References']);
   if (!me.isAdmin || me.booths.length || me.refCount) items.push(['#/list', 'My list']);
-  if (me.isAdmin) items.push(['#/admin/members', 'Members'], ['#/admin/booths', 'Booths'], ['#/admin/team', 'Team'], ['#/admin/import', 'Import'], ['#/admin/templates', 'Messages']);
+  items.push(['#/admin/members', 'Members'], ['#/admin/booths', 'Booths']);
+  if (me.isAdmin) items.push(['#/admin/team', 'Team'], ['#/admin/import', 'Import'], ['#/admin/templates', 'Messages']);
   items.push(['#/account', 'Account']);
   $('#nav').innerHTML = items.map(([h, l]) => `<a href="${h}" class="${r.startsWith(h) ? 'active' : ''}">${l}</a>`).join('');
   $('#topbar').classList.remove('hidden');
@@ -170,12 +171,12 @@ async function route() {
     if (h === '#/list') return await renderList();
     if ((m = h.match(/^#\/m\/(\d+)$/))) return await renderMember(Number(m[1]));
     if (h === '#/account') return renderAccount();
+    if (h === '#/admin/members') return await renderAdminMembers();
+    if (h === '#/admin/booths') return await renderBooths();
     if (!S.me.isAdmin) { location.hash = '#/list'; return; }
     if (h === '#/dash') return await renderDash();
-    if (h === '#/admin/members') return await renderAdminMembers();
     if (h === '#/admin/references') return await renderReferences();
     if ((m = h.match(/^#\/admin\/m\/(\d+|new)$/))) return await renderAdminMember(m[1]);
-    if (h === '#/admin/booths') return await renderBooths();
     if (h === '#/admin/team') return await renderTeam();
     if (h === '#/admin/import') return renderImport();
     if (h === '#/admin/templates') return renderTemplates();
@@ -225,9 +226,11 @@ async function renderList() {
   const me = S.me;
   const hasBooth = me.booths.length > 0, hasRef = me.refCount > 0;
   const boothLine = me.booths.length ? me.booths.map(b => `<span class="pill ${b.kind === 'evoting' ? 'ev' : 'mine'}">${esc(b.name)}</span>`).join('') : '';
+  const refLine = (me.refNames || []).map(r => `<span class="pill ref">${esc(r)}</span>`).join('');
   app.innerHTML = `
     <h1>My list</h1>
     ${boothLine ? `<div class="small muted" style="margin-bottom:8px">Assigned: ${boothLine}</div>` : ''}
+    ${refLine ? `<div class="small muted" style="margin-bottom:8px">Reference lists: ${refLine}</div>` : ''}
     ${!hasBooth && !hasRef ? '<div class="notice">No booth or reference members are assigned to you yet. The campaign admin will assign them.</div>' : ''}
     <div class="tabs" id="scope">
       <button class="tab" data-v="mine">All mine</button>
@@ -601,23 +604,34 @@ async function renderAdminMembers() {
   if (qs.refname !== undefined) { AM.ref = 'n:' + qs.refname; AM.group = 'referenced'; AM.offset = 0; }
   // Filters passed in a link apply once; clear them from the address so Back / refresh keep the user's own choice.
   if (location.hash.includes('?')) history.replaceState(null, '', '#/admin/members');
-  const [booths, users, refs] = await Promise.all([loadBooths(true), loadUsers(), api('/api/admin/references')]);
+  // Team logins see only their own voters: their booths and their reference lists.
+  const isAdmin = S.me.isAdmin;
+  const [allBooths, users, refs] = isAdmin
+    ? await Promise.all([loadBooths(true), loadUsers(), api('/api/admin/references')])
+    : [await loadBooths(true), [], { rows: (S.me.refNames || []).map(name => ({ name })), totals: null }];
+  const myBoothIds = new Set(S.me.booths.map(b => b.id));
+  const booths = isAdmin ? allBooths : allBooths.filter(b => myBoothIds.has(b.id));
+  if (!isAdmin) {
+    if (AM.booth && !myBoothIds.has(Number(AM.booth))) AM.booth = '';
+    if (AM.ref && !refs.rows.some(r => 'n:' + r.name === AM.ref)) AM.ref = '';
+  }
   const T = refs.totals || {};
+  const cnt = v => (refs.totals ? ` <b>${v}</b>` : '');
   app.innerHTML = `
     <div class="row"><h1 class="grow">Members</h1>${S.me.role === 'super_admin' ? '<a class="btn primary small" href="#/admin/m/new">Add member</a>' : ''}</div>
     <div class="tabs" id="groups">
-      <button class="tab" data-g="referenced">Referenced <b>${n(T.referenced)}</b></button>
-      <button class="tab" data-g="others">Others <b>${n(T.others)}</b></button>
-      <button class="tab" data-g="">All <b>${n(T.referenced) + n(T.others)}</b></button>
+      <button class="tab" data-g="referenced">Referenced${cnt(n(T.referenced))}</button>
+      <button class="tab" data-g="others">Others${cnt(n(T.others))}</button>
+      <button class="tab" data-g="">All${cnt(n(T.referenced) + n(T.others))}</button>
     </div>
     <div class="filters" style="grid-template-columns:1fr 1fr 1fr">
       <input type="search" id="q" placeholder="Search name, membership no, mobile, city, reference" value="${esc(AM.q)}" style="grid-column:1/-1">
-      <select id="booth"><option value="">All booths</option>${booths.map(b => `<option value="${b.id}">${esc(b.name)}</option>`).join('')}</select>
+      <select id="booth"><option value="">${isAdmin ? 'All booths' : 'All my booths'}</option>${booths.map(b => `<option value="${b.id}">${esc(b.name)}</option>`).join('')}</select>
       <select id="support"><option value="">Any support</option><option>Committed</option><option>Leaning</option><option>Unknown</option><option>Not with us</option></select>
       <select id="vote"><option value="">Voted or not</option><option value="pending">Not voted</option><option value="voted">Voted</option></select>
       <select id="polldate" style="grid-column:1/-1">${POLL_OPTS}</select>
       <select id="ref" style="grid-column:1/-1"><option value="">Any reference</option>
-        <optgroup label="Reference (from member list)">${refs.rows.map(r => `<option value="n:${esc(r.name)}">${esc(r.name)} (${r.members})</option>`).join('')}</optgroup>
+        <optgroup label="${isAdmin ? 'Reference (from member list)' : 'My reference lists'}">${refs.rows.map(r => `<option value="n:${esc(r.name)}">${esc(r.name)}${r.members != null ? ` (${r.members})` : ''}</option>`).join('')}</optgroup>
         ${users.some(u => u.ref_count) ? `<optgroup label="Team member follow-up">${users.filter(u => u.ref_count).sort((a, b) => a.name.trim().localeCompare(b.name.trim(), 'en', { sensitivity: 'base' })).map(u => `<option value="u:${u.id}">${esc(u.name)} (${u.ref_count})</option>`).join('')}</optgroup>` : ''}</select>
     </div>
     <div id="summary" class="small muted"></div>
@@ -634,7 +648,7 @@ async function renderAdminMembers() {
   let t;
   $('#q').oninput = e => { clearTimeout(t); t = setTimeout(() => { AM.q = e.target.value; AM.offset = 0; load(); }, 300); };
   async function load() {
-    const p = new URLSearchParams({ scope: 'all', refgroup: AM.group, q: AM.q, booth_id: AM.booth, support: AM.support, vote: AM.vote, polldate: AM.polldate, offset: AM.offset, limit: 50 });
+    const p = new URLSearchParams({ scope: isAdmin ? 'all' : 'mine', refgroup: AM.group, q: AM.q, booth_id: AM.booth, support: AM.support, vote: AM.vote, polldate: AM.polldate, offset: AM.offset, limit: 50 });
     if (AM.ref.startsWith('n:')) p.set('ref_name', AM.ref.slice(2));
     if (AM.ref.startsWith('u:')) p.set('ref_user', AM.ref.slice(2));
     const d = await api('/api/members?' + p);
@@ -737,20 +751,23 @@ async function renderAdminMember(idParam) {
 
 // ---------- admin: booths & cities ----------
 async function renderBooths() {
-  const [booths, cities] = await Promise.all([loadBooths(true), api('/api/admin/cities')]);
+  // Team logins get the same list, read only: no editing and no e-voting moves.
+  const isAdmin = S.me.isAdmin;
+  const [booths, cities] = await Promise.all([loadBooths(true), isAdmin ? api('/api/admin/cities') : []]);
   const small = cities.filter(c => c.members < 100 && c.evoting < c.members);
+  const mine = new Set(S.me.booths.map(b => b.id));
   app.innerHTML = `
-    <div class="row"><h1 class="grow">Booths and e-voting</h1><button class="btn primary small" id="add">Add booth</button></div>
+    <div class="row"><h1 class="grow">Booths and e-voting</h1>${isAdmin ? '<button class="btn primary small" id="add">Add booth</button>' : ''}</div>
     <div class="card scroll"><table class="t"><thead><tr><th>Booth No.</th><th>Venue</th><th>Type</th><th>Address</th><th class="num">Members</th><th>Team</th></tr></thead>
-      <tbody>${booths.map(b => `<tr class="click" data-id="${b.id}"><td><b>${esc(b.code || '—')}</b></td><td><b>${esc(b.venue || (b.kind === 'evoting' ? b.name : '') || '—')}</b></td>
+      <tbody>${booths.map(b => `<tr class="${isAdmin ? 'click' : ''}" data-id="${b.id}"><td><b>${esc(b.code || '—')}</b></td><td><b>${esc(b.venue || (b.kind === 'evoting' ? b.name : '') || '—')}</b>${mine.has(b.id) ? ' <span class="pill mine">My booth</span>' : ''}</td>
         <td>${b.kind === 'evoting' ? '<span class="pill ev">E-voting</span>' : '<span class="pill">Booth</span>'}<div class="small muted">${esc(b.region)}</div></td>
         <td class="small">${esc([b.address, b.city, b.state, b.pincode].filter(Boolean).join(', ') || '—')}</td><td class="num">${b.member_count}</td><td class="small">${esc(b.team_names || '—')}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">No booths yet. Import the booth list or add one.</td></tr>'}</tbody></table></div>
-
-    <h2>Cities with fewer than 100 members</h2>
+    ${isAdmin ? `<h2>Cities with fewer than 100 members</h2>
     <p class="small muted">Members in these cities vote by e-voting. Moving a city puts all its members into an "E-voting: City" group, which you then assign to a coordinator in Team.</p>
     <div class="card scroll"><table class="t"><thead><tr><th>City</th><th class="num">Members</th><th class="num">Already e-voting</th><th></th></tr></thead>
       <tbody>${small.map(c => `<tr><td>${esc(c.city)}</td><td class="num">${c.members}</td><td class="num">${n(c.evoting)}</td>
-        <td class="num"><button class="btn small" data-city="${esc(c.city)}">Move to e-voting</button></td></tr>`).join('') || '<tr><td colspan="4" class="muted">None pending.</td></tr>'}</tbody></table></div>`;
+        <td class="num"><button class="btn small" data-city="${esc(c.city)}">Move to e-voting</button></td></tr>`).join('') || '<tr><td colspan="4" class="muted">None pending.</td></tr>'}</tbody></table></div>` : ''}`;
+  if (!isAdmin) return;
   $('#add').onclick = () => boothModal({});
   $$('tr[data-id]').forEach(tr => { tr.onclick = () => boothModal(booths.find(b => b.id === Number(tr.dataset.id))); });
   $$('[data-city]').forEach(b => {
@@ -793,44 +810,52 @@ function boothModal(b) {
 
 // ---------- admin: team ----------
 async function renderTeam() {
-  const [users, booths] = await Promise.all([loadUsers(true), loadBooths(true)]);
+  const [users, booths, refs] = await Promise.all([loadUsers(true), loadBooths(true), api('/api/admin/references')]);
   const roleName = { super_admin: 'Super admin', admin: 'Admin', team: 'Team' };
   app.innerHTML = `
     <div class="row"><h1 class="grow">Team</h1><button class="btn primary small" id="add">Add team member</button></div>
-    <p class="small muted">A team member can be posted at booths, coordinate e-voting cities, and be a reference owner — all on one login.</p>
-    <div class="card scroll"><table class="t"><thead><tr><th>Name</th><th>Role</th><th>Booths / e-voting</th><th class="num">References</th><th class="num">Target</th></tr></thead>
+    <p class="small muted">A team member can be posted at booths, coordinate e-voting cities, and follow reference lists — all on one login.</p>
+    <div class="card scroll"><table class="t"><thead><tr><th>Name</th><th>Role</th><th>Booths / e-voting</th><th>Reference lists</th><th class="num">Reference voters</th></tr></thead>
       <tbody>${users.map(u => `<tr class="click" data-id="${u.id}"><td><b>${esc(u.name)}</b>${u.active ? '' : ' <span class="pill">Disabled</span>'}<div class="small muted">${esc(u.username)} · ${esc(u.mobile || '')}</div></td>
-        <td>${roleName[u.role]}</td><td class="small">${esc(u.booth_names || '—')}</td><td class="num">${u.ref_count}</td><td class="num">${u.target || '—'}</td></tr>`).join('')}</tbody></table></div>`;
-  $('#add').onclick = () => userModal({ active: 1, role: 'team' }, booths);
-  $$('tr[data-id]').forEach(tr => { tr.onclick = () => userModal(users.find(u => u.id === Number(tr.dataset.id)), booths); });
+        <td>${roleName[u.role]}</td><td class="small">${esc(u.booth_names || '—')}</td><td class="small">${u.ref_names.length ? u.ref_names.map(r => `<span class="pill ref">${esc(r)}</span>`).join('') : '—'}</td><td class="num">${u.ref_count}</td></tr>`).join('')}</tbody></table></div>`;
+  $('#add').onclick = () => userModal({ active: 1, role: 'team', ref_names: [] }, booths, refs.rows);
+  $$('tr[data-id]').forEach(tr => { tr.onclick = () => userModal(users.find(u => u.id === Number(tr.dataset.id)), booths, refs.rows); });
 }
 
-function userModal(u, booths) {
+function userModal(u, booths, refRows) {
   const assigned = new Set(String(u.booth_ids || '').split(',').filter(Boolean).map(Number));
+  const lc = x => String(x).trim().toLowerCase();
+  const myRefs = new Set((u.ref_names || []).map(lc));
+  // Every reference name in the member list, plus any saved list no longer in it (so saving doesn't drop it silently).
+  const refNames = refRows.map(r => ({ name: r.name.trim(), members: r.members }));
+  (u.ref_names || []).forEach(r => { if (!refNames.some(x => lc(x.name) === lc(r))) refNames.push({ name: r, members: 0 }); });
   const superA = S.me.role === 'super_admin';
   const card = modal(`<h2 style="margin-top:0">${u.id ? 'Edit ' + esc(u.name) : 'Add team member'}</h2>
     <form id="uf">
       <div class="grid2"><label class="field"><span>Full name</span><input name="name" type="text" value="${esc(u.name || '')}" required></label>
         <label class="field"><span>Username</span><input name="username" type="text" autocapitalize="none" value="${esc(u.username || '')}" ${u.id ? 'disabled' : 'required'}></label>
         <label class="field"><span>Mobile</span><input name="mobile" type="tel" value="${esc(u.mobile || '')}"></label>
-        <label class="field"><span>Commitment target (votes)</span><input name="target" type="number" min="0" value="${esc(u.target || 0)}"></label>
         <label class="field"><span>Role</span><select name="role" ${superA ? '' : 'disabled'}>
           <option value="team" ${u.role === 'team' ? 'selected' : ''}>Team member</option><option value="admin" ${u.role === 'admin' ? 'selected' : ''}>Admin</option><option value="super_admin" ${u.role === 'super_admin' ? 'selected' : ''}>Super admin</option></select></label>
         <label class="field"><span>${u.id ? 'New password (leave blank to keep)' : 'Password (8+ characters)'}</span><input name="password" type="text" autocomplete="new-password" ${u.id ? '' : 'required'}></label></div>
       ${u.id ? `<label class="field" style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="active" ${u.active ? 'checked' : ''}> Login active</label>` : ''}
       <label class="field"><span>Assigned booths and e-voting groups</span><input type="search" id="bfilter" placeholder="Filter booths…"></label>
       <div class="checklist" id="blist">${booths.map(b => `<label data-name="${esc(b.name.toLowerCase())}"><input type="checkbox" value="${b.id}" ${assigned.has(b.id) ? 'checked' : ''}> ${esc(b.name)}${b.kind === 'evoting' ? ' <span class="pill ev">E-voting</span>' : ''}</label>`).join('') || '<p class="small muted">No booths yet.</p>'}</div>
+      <label class="field" style="margin-top:12px"><span>Reference lists (their voters show in My list → My references)</span><input type="search" id="rfilter" placeholder="Filter reference lists…"></label>
+      <div class="checklist" id="rlist">${refNames.map(r => `<label data-name="${esc(lc(r.name))}"><input type="checkbox" value="${esc(r.name)}" ${myRefs.has(lc(r.name)) ? 'checked' : ''}> ${esc(r.name)} <span class="small muted">(${n(r.members)})</span></label>`).join('') || '<p class="small muted">No reference lists yet. Import the member list with Reference 1-3.</p>'}</div>
       <div class="row" style="margin-top:12px"><button class="btn primary grow" type="submit">Save</button><button type="button" class="btn" data-close>Cancel</button></div>
     </form>`);
-  card.querySelector('#bfilter').oninput = e => {
+  const filterList = (input, list) => { card.querySelector(input).oninput = e => {
     const q = e.target.value.toLowerCase();
-    $$('#blist label').forEach(l => { l.style.display = l.dataset.name.includes(q) ? '' : 'none'; });
-  };
+    $$(list + ' label').forEach(l => { l.style.display = l.dataset.name.includes(q) ? '' : 'none'; });
+  }; };
+  filterList('#bfilter', '#blist');
+  filterList('#rfilter', '#rlist');
   card.querySelector('#uf').onsubmit = async e => {
     e.preventDefault();
     const fd = new FormData(e.target);
-    const body = { name: fd.get('name'), mobile: fd.get('mobile'), target: Number(fd.get('target')) || 0, password: fd.get('password') || undefined,
-      booth_ids: $$('#blist input:checked').map(i => Number(i.value)) };
+    const body = { name: fd.get('name'), mobile: fd.get('mobile'), password: fd.get('password') || undefined,
+      booth_ids: $$('#blist input:checked').map(i => Number(i.value)), ref_names: $$('#rlist input:checked').map(i => i.value) };
     if (superA) body.role = fd.get('role');
     if (u.id) body.active = !!fd.get('active'); else body.username = fd.get('username');
     try {
