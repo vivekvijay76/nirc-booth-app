@@ -277,6 +277,7 @@ async function loadList() {
   LS.dayNote = false;
   $('#list').innerHTML = d.rows.map(memberCard).join('') || '<div class="card muted">No members match.</div>';
   $$('#list .member').forEach(el => { el.onclick = e => { if (!e.target.closest('a')) location.hash = `#/m/${el.dataset.id}`; }; });
+  wireMarkVoted($('#list'), d.rows, loadList);
   pager(d, off => { LS.offset = off; loadList(); });
 }
 
@@ -319,8 +320,89 @@ function memberCard(m) {
       ${m.reference_names ? `<div class="meta">Ref: ${esc(m.reference_names)}</div>` : ''}
       <div>${statusPills(m)}</div>
     </div></div>
-    ${m.vote_status !== 'Voted' ? contactButtons(m) : ''}
+    ${m.vote_status !== 'Voted' ? contactButtons(m) + `<div class="quick">${markVotedButton(m)}</div>` : ''}
   </div>`;
+}
+
+// ---------- vote confirmation (shared by the member page and the quick "Mark voted" button) ----------
+// Sends one confirmation. Returns true when it was recorded or queued offline; then done() runs after the user closes the result.
+async function sendConfirm(m, body, done) {
+  try {
+    const r = await api(`/api/members/${m.id}/confirm`, { method: 'POST', body });
+    if (r.second) {
+      closeModal();
+      toast(r.mismatch ? 'Recorded. The preference differs from the first confirmation — flagged for HQ.' : 'Second confirmation recorded.');
+      done();
+      return true;
+    }
+    const emailLine = r.email && r.email.sent ? 'Thank-you email sent.' : (m.email && !m.opted_out ? 'Thank-you email not sent (email service off).' : 'No email on record.');
+    const card = modal(`<h2 style="margin-top:0">Vote confirmed ✓</h2>
+      <p><b>${esc(m.name)}</b> is marked as voted.</p><p class="small muted">${emailLine}</p>
+      ${m.mobile ? `<a class="btn wa block" href="${esc(waLink(m, 'thankyou_whatsapp'))}" target="_blank" rel="noopener" data-log="whatsapp" data-purpose="thankyou" data-id="${m.id}">Send WhatsApp thank-you</a>` : ''}
+      <button class="btn block" data-close style="margin-top:8px">Done</button>`);
+    card.querySelector('[data-close]').addEventListener('click', () => { closeModal(); done(); });
+    card.querySelector('a.wa') && card.querySelector('a.wa').addEventListener('click', () => setTimeout(() => { closeModal(); done(); }, 400));
+    return true;
+  } catch (e) {
+    if (e instanceof TypeError) {
+      const q = queue(); q.push({ id: m.id, body, at: Date.now() }); saveQueue(q);
+      closeModal();
+      toast('No signal — confirmation saved on this phone and will sync automatically.');
+      return true;
+    }
+    toast(e.message, true);
+    return false;
+  }
+}
+
+function markVotedButton(m) {
+  return m.vote_status === 'Voted' ? '' : `<button type="button" class="btn small good" style="white-space:nowrap" data-markvote="${m.id}">Mark voted</button>`;
+}
+
+// Quick "Mark voted" from a list: ask where and the preference, then confirm without opening the member page.
+async function quickVote(m, done) {
+  const ev = m.booth_kind === 'evoting';
+  const booths = ev ? [] : await loadBooths();
+  const card = modal(`<h2 style="margin-top:0">Mark voted</h2>
+    <p style="margin:0 0 10px"><b>${esc(m.name)}</b><br><span class="small muted">${esc(m.membership_no)} · ${esc(m.booth_name || 'No booth')}</span></p>
+    <div class="small muted" style="margin-bottom:6px">Where did the member vote?</div>
+    <div class="choice" id="qv-mode">
+      ${ev ? '<button type="button" data-v="evoting" class="on">Voted by e-voting</button>'
+           : '<button type="button" data-v="registered">At registered booth</button><button type="button" data-v="other">At another booth</button>'}
+    </div>
+    <div id="qv-other-wrap" class="hidden" style="margin-top:8px">
+      <select id="qv-other"><option value="">Choose the booth…</option>
+        ${booths.filter(b => b.kind === 'booth' && b.id !== m.booth_id).map(b => `<option value="${b.id}">${esc(b.name)}${b.city ? ' — ' + esc(b.city) : ''}</option>`).join('')}
+      </select></div>
+    <div class="small muted" style="margin:12px 0 6px">Preference given to Suman (only if the member says)</div>
+    <div class="choice" id="qv-pref">${[1, 2, 3, 4, 5].map(p => `<button type="button" data-v="${p}">${p}</button>`).join('')}<button type="button" data-v="0">Not disclosed</button></div>
+    <button class="btn good block" id="qv-go" style="margin-top:14px" disabled>Confirm vote</button>
+    <button class="btn block" id="qv-cancel" style="margin-top:8px">Cancel</button>`);
+  const sel = { mode: ev ? 'evoting' : (m.booth_id ? null : 'other'), pref: null };
+  const q = s => card.querySelector(s), qa = s => [...card.querySelectorAll(s)];
+  const refresh = () => {
+    qa('#qv-mode button').forEach(b => b.classList.toggle('on', b.dataset.v === sel.mode));
+    qa('#qv-pref button').forEach(b => b.classList.toggle('on', String(sel.pref) === b.dataset.v));
+    q('#qv-other-wrap').classList.toggle('hidden', sel.mode !== 'other');
+    q('#qv-go').disabled = !sel.mode || (sel.mode === 'other' && !q('#qv-other').value);
+  };
+  qa('#qv-mode button').forEach(b => { b.onclick = () => { sel.mode = b.dataset.v; refresh(); }; });
+  qa('#qv-pref button').forEach(b => { b.onclick = () => { sel.pref = sel.pref === Number(b.dataset.v) ? null : Number(b.dataset.v); refresh(); }; });
+  q('#qv-other').onchange = refresh;
+  q('#qv-cancel').onclick = closeModal;
+  refresh();
+  q('#qv-go').onclick = async () => {
+    q('#qv-go').disabled = true;
+    const body = { mode: sel.mode, preference: sel.pref, booth_id: sel.mode === 'other' ? Number(q('#qv-other').value) : undefined };
+    if (!(await sendConfirm(m, body, done))) q('#qv-go').disabled = false;
+  };
+}
+
+// Wire the "Mark voted" buttons inside a list to the rows that list just drew.
+function wireMarkVoted(root, rows, done) {
+  root.querySelectorAll('[data-markvote]').forEach(b => {
+    b.onclick = e => { e.stopPropagation(); const m = rows.find(r => r.id === Number(b.dataset.markvote)); if (m) quickVote(m, done); };
+  });
 }
 
 // ---------- member detail ----------
@@ -407,26 +489,7 @@ async function renderMember(id) {
   $('#do-confirm').onclick = async () => {
     const body = { mode: sel.mode, preference: sel.pref, booth_id: sel.mode === 'other' ? Number($('#other-booth').value) : undefined };
     $('#do-confirm').disabled = true;
-    try {
-      const r = await api(`/api/members/${id}/confirm`, { method: 'POST', body });
-      if (r.second) {
-        toast(r.mismatch ? 'Recorded. The preference differs from the first confirmation — flagged for HQ.' : 'Second confirmation recorded.');
-        return renderMember(id);
-      }
-      const emailLine = r.email && r.email.sent ? 'Thank-you email sent.' : (m.email && !m.opted_out ? 'Thank-you email not sent (email service off).' : 'No email on record.');
-      const card = modal(`<h2 style="margin-top:0">Vote confirmed ✓</h2>
-        <p><b>${esc(m.name)}</b> is marked as voted.</p><p class="small muted">${emailLine}</p>
-        ${m.mobile ? `<a class="btn wa block" href="${esc(waLink(m, 'thankyou_whatsapp'))}" target="_blank" rel="noopener" data-log="whatsapp" data-purpose="thankyou" data-id="${m.id}">Send WhatsApp thank-you</a>` : ''}
-        <button class="btn block" data-close style="margin-top:8px">Done</button>`);
-      card.querySelector('[data-close]').addEventListener('click', () => renderMember(id));
-      card.querySelector('a.wa') && card.querySelector('a.wa').addEventListener('click', () => setTimeout(() => { closeModal(); renderMember(id); }, 400));
-    } catch (e) {
-      if (e instanceof TypeError) {
-        const q = queue(); q.push({ id, body, at: Date.now() }); saveQueue(q);
-        toast('No signal — confirmation saved on this phone and will sync automatically.');
-      } else toast(e.message, true);
-      $('#do-confirm').disabled = false;
-    }
+    if (!(await sendConfirm(m, body, () => renderMember(id)))) $('#do-confirm').disabled = false;
   };
   if ($('#undo')) $('#undo').onclick = async () => {
     if (!confirm('Undo this vote confirmation?')) return;
@@ -658,9 +721,10 @@ async function renderAdminMembers() {
       <td><b>${esc(m.name)}</b><div class="small muted">${esc(m.membership_no)} · ${esc(m.mobile || '')}</div></td>
       <td class="small">${esc(m.booth_name || '—')}</td>
       <td class="small">${refList(m).map(r => `<span class="pill ref">${esc(r)}</span>`).join('') || '<span class="muted">Others</span>'}${m.reference_names ? `<div class="muted">Team: ${esc(m.reference_names)}</div>` : ''}</td>
-      <td>${statusPills(m)}</td></tr>`).join('')
+      <td>${statusPills(m)}${m.vote_status === 'Voted' ? '' : `<div style="margin-top:6px">${markVotedButton(m)}</div>`}</td></tr>`).join('')
       || '<tr><td colspan="5" class="muted">No members match.</td></tr>';
     $$('#rows tr[data-id]').forEach(tr => { tr.onclick = () => { location.hash = `#/m/${tr.dataset.id}`; }; });
+    wireMarkVoted($('#rows'), d.rows, load);
     pager(d, off => { AM.offset = off; load(); });
   }
   await load();
