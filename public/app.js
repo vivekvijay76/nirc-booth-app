@@ -684,7 +684,13 @@ async function renderReferences() {
       <tbody>${d.rows.map(r => `<tr class="click" data-name="${esc(r.name)}"><td><b>${esc(r.name)}</b></td><td class="num">${r.members}</td>
         <td class="num">${n(r.committed)}</td><td class="num">${n(r.voted)}</td>
         <td style="width:110px"><div class="bar"><i style="width:${pct(r.voted, r.members)}%"></i></div><div class="small muted">${pct(r.voted, r.members)}%</div></td>
-        <td class="num">${n(r.first_pref)}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">No references yet. Import the member list with Reference 1-3.</td></tr>'}</tbody></table></div>
+        <td class="num">${n(r.first_pref)}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">No references yet. Import the member list with Reference 1-3.</td></tr>'}</tbody>
+      ${d.rows.length ? `<tfoot><tr style="border-top:2px solid #d1d5db;background:#f9fafb"><td><b>Total · all references</b></td><td class="num"><b>${n(T.referenced)}</b></td>
+        <td class="num"><b>${n(T.ref_committed)}</b></td><td class="num"><b>${n(T.ref_voted)}</b></td>
+        <td style="width:110px"><div class="bar"><i style="width:${pct(T.ref_voted, T.referenced)}%"></i></div><div class="small muted">${pct(T.ref_voted, T.referenced)}%</div></td>
+        <td class="num"><b>${n(T.ref_first_pref)}</b></td></tr></tfoot>` : ''}</table></div>
+    ${(() => { const sum = d.rows.reduce((s, r) => s + n(r.members), 0);
+      return d.rows.length && sum !== n(T.referenced) ? `<p class="small muted" style="margin-top:-4px">Total counts each member once. Adding up the rows gives ${sum}, because some members have more than one reference.</p>` : ''; })()}
     <div class="card row"><div class="grow"><b>Others</b><div class="small muted">Members whose reference is "Others" — the general list, kept separate.</div></div>
       <a class="btn small" href="#/admin/members?group=others">Open Others (${n(T.others)})</a></div>`;
   $$('tr[data-name]').forEach(tr => { tr.onclick = () => { location.hash = go(tr.dataset.name); }; });
