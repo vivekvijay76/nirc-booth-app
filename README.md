@@ -93,6 +93,20 @@ Headings are matched loosely. Re-importing updates booths by Booth No. and membe
 | List backups | `ls -lh /var/backups/nirc-booth-app` |
 | Restore a backup | `sudo systemctl stop nirc-booth-app && gunzip -c /var/backups/nirc-booth-app/app-YYYYMMDD-HHMM.db.gz > /var/lib/nirc-booth-app/app.db && rm -f /var/lib/nirc-booth-app/app.db-wal /var/lib/nirc-booth-app/app.db-shm && chown nircapp: /var/lib/nirc-booth-app/app.db && sudo systemctl start nirc-booth-app` |
 
+## Android app (APK)
+
+`android/` builds **Team Suman**, an Android app (`com.sumankumarjha.team`) that opens the live site full screen in Chrome (a Trusted Web Activity). It holds no data of its own: every update to the site reaches the app at once.
+
+- **Signing key:** `../android-signing/` (outside this repo, never committed). Keep a backup: every future version of the APK must be signed with this same key, or phones refuse the update.
+- **Build:** copy `../android-signing/keystore.properties` to `android/keystore.properties`, then with Android Studio installed:
+  ```
+  set JAVA_HOME=C:\Program Files\Android\Android Studio\jbr
+  cd android && gradlew assembleRelease
+  ```
+  The APK is `android/app/build/outputs/apk/release/app-release.apk`. For a new version, raise `versionCode` in `android/app/build.gradle` first.
+- **No address bar:** the site serves `/.well-known/assetlinks.json` (in `public/.well-known/`) with the signing key's SHA-256 fingerprint. If the key ever changes, update that file too.
+- **Installing from a file:** Android asks to allow "Install unknown apps" for WhatsApp / Files the first time.
+
 ## Security and privacy built in
 
 - No export or download of member data anywhere; lists are paged (max 100 rows a request); every screen shows "Confidential · viewer's name"

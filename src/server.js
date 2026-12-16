@@ -701,6 +701,9 @@ app.use('/api', (req, res) => bad(res, 'Not found.', 404));
 
 // ---------- Static front end ----------
 const pub = path.join(__dirname, '..', 'public');
+// Digital Asset Links: lets the Android app (android/) open this site full screen, without Chrome's address bar.
+// express.static skips dot-folders, so serve it explicitly.
+app.get('/.well-known/assetlinks.json', (req, res) => { res.type('application/json'); res.setHeader('Cache-Control', 'public, max-age=3600'); res.sendFile(path.join(pub, '.well-known', 'assetlinks.json')); });
 app.get('/sw.js', (req, res) => { res.setHeader('Cache-Control', 'no-cache'); res.sendFile(path.join(pub, 'sw.js')); });
 app.use(express.static(pub, { index: 'index.html', maxAge: '1h' }));
 app.get('*', (req, res) => res.sendFile(path.join(pub, 'index.html')));

@@ -5,3 +5,6 @@
 *.xlsx binary
 *.jpeg binary
 *.woff2 binary
+android export-ignore
+*.bat text eol=crlf
+*.jar binary

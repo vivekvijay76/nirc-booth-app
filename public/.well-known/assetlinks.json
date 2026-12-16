@@ -1,0 +1,10 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.sumankumarjha.team",
+      "sha256_cert_fingerprints": ["17:4B:74:47:14:5C:E4:67:CA:D2:42:95:95:91:ED:63:34:B1:77:FD:11:91:A3:3C:D3:79:6B:E7:8F:A6:9F:E7"]
+    }
+  }
+]
