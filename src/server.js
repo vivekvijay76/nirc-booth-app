@@ -22,6 +22,12 @@ const PAGE_MAX = 100; // no endpoint returns more than this many members at once
 
 app.set('trust proxy', 1);
 app.disable('x-powered-by');
+// Bots probe for files with broken %-codes (e.g. /.env%85). Express would throw while decoding them and log a
+// server error each time, so refuse such addresses here, quietly.
+app.use((req, res, next) => {
+  try { decodeURIComponent(req.path); } catch { return res.status(400).type('text').send('Bad request.'); }
+  next();
+});
 app.use(helmet({
   contentSecurityPolicy: {
     directives: {
@@ -709,6 +715,14 @@ app.use(express.static(pub, { index: 'index.html', maxAge: '1h' }));
 app.get('*', (req, res) => res.sendFile(path.join(pub, 'index.html')));
 
 app.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
+  // Client mistakes (bad JSON, body too large, undecodable address) are not server faults: answer with their
+  // own 4xx code and keep them out of the error log.
+  const status = Number(err.status || err.statusCode) || (err instanceof URIError ? 400 : 500);
+  if (status >= 400 && status < 500) {
+    logger.debug({ status, method: req.method, url: req.originalUrl, msg: err.message }, 'client error');
+    if (res.headersSent) return;
+    return bad(res, status === 413 ? 'Request too large.' : 'Bad request.', status);
+  }
   logger.error({ err, method: req.method, url: req.originalUrl, userId: req.user && req.user.id }, 'request failed');
   if (res.headersSent) return;
   bad(res, err.message && err.message.length < 200 ? err.message : 'Something went wrong.', 500);
