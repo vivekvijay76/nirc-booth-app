@@ -168,7 +168,7 @@ const cleanRef = v => {
   return REF_SAME_AS[s.toLowerCase()] || s;
 };
 
-const SUPPORT = ['Committed', 'Leaning', 'Unknown', 'Not with us'];
+const SUPPORT = ['Committed', 'Leaning', 'Unknown', 'Not with us', 'Wrong number'];
 
 function importMembers(rows) {
   if (!rows.length) return { error: 'The file has no data rows.' };

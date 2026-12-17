@@ -263,7 +263,7 @@ app.patch('/api/members/:id/support', auth.requireAuth, (req, res) => {
   const id = Number(req.params.id);
   if (!canAccess(req.user, id)) return bad(res, 'This member is not on your list.', 403);
   const s = req.body && req.body.support_status;
-  if (!['Committed', 'Leaning', 'Unknown', 'Not with us'].includes(s)) return bad(res, 'Unknown status.');
+  if (!['Committed', 'Leaning', 'Unknown', 'Not with us', 'Wrong number'].includes(s)) return bad(res, 'Unknown status.');
   db.prepare("UPDATE members SET support_status = ?, updated_at = datetime('now') WHERE id = ?").run(s, id);
   audit(req.user.id, 'support_status', { member: id, status: s });
   broadcast('update', { member: id });

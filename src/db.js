@@ -61,7 +61,7 @@ CREATE TABLE IF NOT EXISTS members (
   booth_id INTEGER REFERENCES booths(id) ON DELETE SET NULL,
   photo_url TEXT,
   support_status TEXT NOT NULL DEFAULT 'Unknown'
-    CHECK (support_status IN ('Committed','Leaning','Unknown','Not with us')),
+    CHECK (support_status IN ('Committed','Leaning','Unknown','Not with us','Wrong number')),
   vote_status TEXT NOT NULL DEFAULT 'Not voted' CHECK (vote_status IN ('Not voted','Voted')),
   voted_mode TEXT CHECK (voted_mode IN ('registered','other','evoting')),
   voted_booth_id INTEGER REFERENCES booths(id) ON DELETE SET NULL,
@@ -143,6 +143,33 @@ CREATE TABLE IF NOT EXISTS audit_log (
 {
   const cols = db.prepare('PRAGMA table_info(members)').all().map(c => c.name);
   for (const c of ['category', 'member_no', 'in_practice', 'designation', 'ref1', 'ref2', 'ref3']) if (!cols.includes(c)) db.exec(`ALTER TABLE members ADD COLUMN ${c} TEXT`);
+}
+// Support status "Wrong number": SQLite can't change a CHECK rule in place, so rebuild members once
+// (same columns and rows, indexes recreated) with the new value allowed.
+{
+  const row = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'members'").get();
+  if (row && !row.sql.includes("'Wrong number'")) {
+    const newSql = row.sql
+      .replace(/'Not with us'\s*\)/, "'Not with us','Wrong number')")
+      .replace(/^CREATE TABLE\s+("?)members\1/i, 'CREATE TABLE members_new');
+    if (!newSql.includes("'Wrong number'") || !newSql.startsWith('CREATE TABLE members_new')) throw new Error('Could not prepare the members table update.');
+    const extras = db.prepare("SELECT sql FROM sqlite_master WHERE tbl_name = 'members' AND type IN ('index', 'trigger') AND sql IS NOT NULL").all();
+    const before = db.prepare('SELECT COUNT(*) AS n FROM members').get().n;
+    db.pragma('foreign_keys = OFF');
+    try {
+      db.transaction(() => {
+        db.exec(newSql);
+        db.exec('INSERT INTO members_new SELECT * FROM members');
+        db.exec('DROP TABLE members');
+        db.exec('ALTER TABLE members_new RENAME TO members');
+        for (const x of extras) db.exec(x.sql);
+        const after = db.prepare('SELECT COUNT(*) AS n FROM members').get().n;
+        if (after !== before) throw new Error(`members count changed ${before} -> ${after}`);
+        if (db.pragma('foreign_key_check').length) throw new Error('foreign key check failed');
+      })();
+      logger.info({ members: before }, 'Members table updated: support status "Wrong number" allowed');
+    } finally { db.pragma('foreign_keys = ON'); }
+  }
 }
 // Usernames are kept in small letters (login ignores capitals anyway).
 try { db.exec('UPDATE users SET username = LOWER(TRIM(username)) WHERE username COLLATE BINARY != LOWER(TRIM(username))'); }

@@ -240,7 +240,7 @@ async function renderList() {
     <div class="filters">
       <input type="search" id="q" placeholder="Search name, membership no, mobile" value="${esc(LS.q)}">
       <select id="vote"><option value="pending">Not voted</option><option value="voted">Voted</option><option value="">All</option></select>
-      <select id="support"><option value="">Any support</option><option>Committed</option><option>Leaning</option><option>Unknown</option><option>Not with us</option></select>
+      <select id="support"><option value="">Any support</option><option>Committed</option><option>Leaning</option><option>Unknown</option><option>Not with us</option><option>Wrong number</option></select>
       <select id="refgroup" style="grid-column:1/-1"><option value="referenced">Referenced voters only</option><option value="others">Others (no reference)</option><option value="">All voters</option></select>
       <select id="polldate" style="grid-column:1/-1">${POLL_OPTS}</select>
     </div>
@@ -436,7 +436,7 @@ async function renderMember(id) {
         <div class="tabs" style="margin:0"><button class="tab" data-lang="en">English</button><button class="tab" data-lang="hi">हिंदी</button></div></div>
       <div id="contact">${contactButtons(m)}</div>
       <label class="field" style="margin-top:10px"><span>Support status</span>
-        <select id="support">${['Committed', 'Leaning', 'Unknown', 'Not with us'].map(s => `<option ${s === m.support_status ? 'selected' : ''}>${s}</option>`).join('')}</select></label>
+        <select id="support">${['Committed', 'Leaning', 'Unknown', 'Not with us', 'Wrong number'].map(s => `<option ${s === m.support_status ? 'selected' : ''}>${s}</option>`).join('')}</select></label>
     </div>
 
     <div class="card" id="confirm-card">
@@ -720,7 +720,7 @@ async function renderAdminMembers() {
     <div class="filters" style="grid-template-columns:1fr 1fr 1fr">
       <input type="search" id="q" placeholder="Search name, membership no, mobile, city, reference" value="${esc(AM.q)}" style="grid-column:1/-1">
       <select id="booth"><option value="">${isAdmin ? 'All booths' : 'All my booths'}</option>${booths.map(b => `<option value="${b.id}">${esc(b.name)}</option>`).join('')}</select>
-      <select id="support"><option value="">Any support</option><option>Committed</option><option>Leaning</option><option>Unknown</option><option>Not with us</option></select>
+      <select id="support"><option value="">Any support</option><option>Committed</option><option>Leaning</option><option>Unknown</option><option>Not with us</option><option>Wrong number</option></select>
       <select id="vote"><option value="">Voted or not</option><option value="pending">Not voted</option><option value="voted">Voted</option></select>
       <select id="polldate" style="grid-column:1/-1">${POLL_OPTS}</select>
       <select id="ref" style="grid-column:1/-1"><option value="">Any reference</option>
@@ -810,7 +810,7 @@ async function renderAdminMember(idParam) {
       <label class="field"><span>Polling booth / e-voting group</span><select name="booth_id"><option value="">— None —</option>
         ${booths.map(b => `<option value="${b.id}" ${b.id === m.booth_id ? 'selected' : ''}>${esc(b.name)}${b.kind === 'evoting' ? ' (e-voting)' : ''}</option>`).join('')}</select></label>
       <div class="grid2">
-        <label class="field"><span>Support status</span><select name="support_status">${['Committed', 'Leaning', 'Unknown', 'Not with us'].map(s => `<option ${s === m.support_status ? 'selected' : ''}>${s}</option>`).join('')}</select></label>
+        <label class="field"><span>Support status</span><select name="support_status">${['Committed', 'Leaning', 'Unknown', 'Not with us', 'Wrong number'].map(s => `<option ${s === m.support_status ? 'selected' : ''}>${s}</option>`).join('')}</select></label>
         <label class="field" style="display:flex;gap:8px;align-items:center;margin-top:22px"><input type="checkbox" name="opted_out" ${m.opted_out ? 'checked' : ''}> Opted out of email</label>
       </div>
       <label class="field"><span>Notes</span><textarea name="notes" style="min-height:70px">${esc(m.notes || '')}</textarea></label>
