@@ -198,6 +198,8 @@ app.get('/api/members/:id', auth.requireAuth, (req, res) => {
   if (!canAccess(req.user, id)) return bad(res, 'This member is not on your list.', 403);
   const m = getMember(id, req.user.id);
   if (!m) return bad(res, 'Member not found.', 404);
+  // Admins get the stored photo link so the edit form keeps it (an empty box would erase it on save).
+  if (auth.isAdmin(req.user)) m.photo_url = db.prepare('SELECT photo_url FROM members WHERE id = ?').get(id).photo_url || '';
   m.confirmations = db.prepare(`SELECT c.id, c.voted_mode, b.name AS booth_name, c.preference, c.is_primary, c.undone, c.created_at, u.name AS user_name
     FROM confirmations c LEFT JOIN booths b ON b.id = c.booth_id LEFT JOIN users u ON u.id = c.user_id
     WHERE c.member_id = ? ORDER BY c.id DESC LIMIT 20`).all(id);
