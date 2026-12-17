@@ -688,7 +688,15 @@ admin.get('/dashboard', (req, res) => {
       SUM(m.support_status = 'Committed' AND m.vote_status = 'Voted') AS committed_voted,
       COUNT(DISTINCT b.id) AS centres
     FROM members m JOIN booths b ON b.id = m.booth_id WHERE ${HAS_REF} GROUP BY 1`).all();
-  res.json({ headline, prefs, pollDays, booths, boothTeam, leaderboard, mismatches, recent, at: new Date().toISOString() });
+  // City-wise: every voter on the list (not only referenced), grouped by city ignoring case and spaces.
+  const cities = db.prepare(`SELECT COALESCE(NULLIF(UPPER(TRIM(m.city)), ''), 'UNKNOWN CITY') AS city,
+      COUNT(*) AS total,
+      SUM(${HAS_REF}) AS referenced,
+      SUM(m.support_status = 'Committed') AS committed,
+      SUM(m.vote_status = 'Voted') AS voted,
+      SUM(m.vote_status = 'Voted' AND m.preference = 1) AS first_pref
+    FROM members m GROUP BY 1 ORDER BY total DESC, city`).all();
+  res.json({ headline, prefs, pollDays, booths, boothTeam, leaderboard, mismatches, recent, cities, at: new Date().toISOString() });
 });
 
 admin.get('/events', (req, res) => {

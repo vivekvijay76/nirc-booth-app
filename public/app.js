@@ -500,7 +500,7 @@ async function renderMember(id) {
 
 // ---------- dashboard ----------
 const natural = (a, b) => String(a || '').localeCompare(String(b || ''), 'en', { numeric: true, sensitivity: 'base' });
-const BV = { filter: '', sort: 'number', day: '', page: 0, evPage: 0 };
+const BV = { filter: '', sort: 'number', day: '', page: 0, evPage: 0, cityFilter: '', cityPage: 0 };
 const EV_PAGE = 10;
 // Previous / Next under a table; key says which page counter it moves (page or evPage).
 function pageBar(key, total) {
@@ -511,6 +511,24 @@ function pageBar(key, total) {
       <span class="small muted">${from + 1}–${to} of ${total} · page ${BV[key] + 1} of ${pages}</span>
       <button class="btn small" data-pg="${key}" data-to="${BV[key] + 1}" ${BV[key] >= pages - 1 ? 'disabled' : ''}>Next →</button></div>` : '';
   return { from, to, bar };
+}
+// City-wise totals of all voters on the list, with a filter and a Total row.
+function citiesSection(d) {
+  const all = d.cities || [];
+  const f = BV.cityFilter.trim().toLowerCase();
+  const rows = all.filter(c => !f || c.city.toLowerCase().includes(f));
+  const sum = k => rows.reduce((s, c) => s + n(c[k]), 0);
+  const T = { total: sum('total'), referenced: sum('referenced'), committed: sum('committed'), voted: sum('voted'), first_pref: sum('first_pref') };
+  const p = pageBar('cityPage', rows.length);
+  const tr = (c, cls = '') => `<tr${cls}><td>${cls ? '<b>' + esc(c.city) + '</b>' : esc(c.city)}</td><td class="num"><b>${n(c.total).toLocaleString('en-IN')}</b></td>
+    <td class="num">${n(c.referenced).toLocaleString('en-IN')}</td><td class="num">${n(c.committed).toLocaleString('en-IN')}</td>
+    <td class="num">${n(c.voted).toLocaleString('en-IN')}</td><td class="num">${n(c.first_pref).toLocaleString('en-IN')}</td>
+    <td style="width:110px"><div class="bar"><i style="width:${pct(c.voted, c.total)}%"></i></div><div class="small muted">${pct(c.voted, c.total)}%</div></td></tr>`;
+  return `<h2>City-wise voters <span class="small muted">· all voters on the list · ${all.length} cities</span></h2>
+    <input type="search" id="cv-filter" placeholder="Filter by city" value="${esc(BV.cityFilter)}" style="margin-bottom:8px">
+    <div class="card scroll"><table class="t"><thead><tr><th>City</th><th class="num">Total voters</th><th class="num">Referenced</th><th class="num">Committed</th><th class="num">Voted</th><th class="num">1st pref</th><th>Turnout</th></tr></thead>
+      <tbody>${rows.slice(p.from, p.to).map(c => tr(c)).join('') || '<tr><td colspan="7" class="muted">No cities match.</td></tr>'}</tbody>${rows.length ? `<tfoot>${tr({ city: f ? `Total · ${rows.length} matching cities` : 'Total · all cities', ...T }, ' style="border-top:2px solid #d1d5db;background:#f9fafb"')}</tfoot>` : ''}</table></div>
+    ${p.bar}`;
 }
 // One table per booth type: booth, its team (votes each confirmed there) and turnout.
 function boothsSection(d) {
@@ -615,6 +633,8 @@ async function renderDash() {
 
       <div id="booths-sec">${boothsSection(d)}</div>
 
+      <div id="cities-sec">${citiesSection(d)}</div>
+
       <h2>Reference leaderboard <span class="small muted">· referenced voters</span></h2>
       <div class="card scroll"><table class="t"><thead><tr><th>Core team member</th><th class="num">Target</th><th class="num">Tagged</th><th class="num">Voted</th><th class="num">1st pref</th><th>Of target</th></tr></thead>
         <tbody>${d.leaderboard.map(l => `<tr class="click" data-ref="${l.id}"><td>${esc(l.name)}</td><td class="num">${n(l.target) || '—'}</td><td class="num">${n(l.tagged)}</td><td class="num">${n(l.voted)}</td><td class="num">${n(l.first_pref)}</td>
@@ -638,6 +658,16 @@ async function renderDash() {
       };
     };
     wireBooths();
+    const wireCities = () => {
+      const redraw = () => { $('#cities-sec').innerHTML = citiesSection(d); wireCities(); };
+      $$('#cities-sec [data-pg]').forEach(bt => { bt.onclick = () => { BV.cityPage = Number(bt.dataset.to); redraw(); }; });
+      const inp = $('#cv-filter');
+      inp.oninput = () => {
+        BV.cityFilter = inp.value; BV.cityPage = 0; const pos = inp.selectionStart;
+        redraw(); const again = $('#cv-filter'); again.focus(); again.setSelectionRange(pos, pos);
+      };
+    };
+    wireCities();
   };
   await draw();
   if (!S.es) {
