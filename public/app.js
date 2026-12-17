@@ -221,7 +221,7 @@ function renderLogin() {
 
 // ---------- team: my list ----------
 // My list opens on referenced voters still to vote, all polling days.
-const LS = { scope: 'mine', refgroup: 'referenced', vote: 'pending', support: '', q: '', polldate: '', autoDay: false, offset: 0 };
+const LS = { scope: 'mine', refgroup: 'referenced', vote: 'pending', support: '', q: '', polldate: '', offset: 0 };
 async function renderList() {
   const me = S.me;
   const hasBooth = me.booths.length > 0, hasRef = me.refCount > 0;
@@ -255,7 +255,7 @@ async function renderList() {
   $('#vote').onchange = e => { LS.vote = e.target.value; LS.offset = 0; loadList(); };
   $('#support').onchange = e => { LS.support = e.target.value; LS.offset = 0; loadList(); };
   $('#polldate').value = LS.polldate || '';
-  $('#polldate').onchange = e => { LS.polldate = e.target.value; LS.autoDay = false; LS.offset = 0; loadList(); };
+  $('#polldate').onchange = e => { LS.polldate = e.target.value; LS.offset = 0; loadList(); };
   $('#refgroup').value = LS.refgroup;
   $('#refgroup').onchange = e => { LS.refgroup = e.target.value; LS.offset = 0; loadList(); };
   let t;
@@ -266,15 +266,9 @@ async function renderList() {
 async function loadList() {
   const p = new URLSearchParams({ scope: LS.scope, refgroup: LS.refgroup, vote: LS.vote, support: LS.support, polldate: LS.polldate || '', q: LS.q, offset: LS.offset, limit: 50 });
   const d = await api('/api/members?' + p);
-  if (!d.total && LS.autoDay && LS.polldate === '18' && !LS.q) {
-    LS.polldate = ''; LS.autoDay = false; LS.dayNote = true;
-    if ($('#polldate')) $('#polldate').value = '';
-    return loadList();
-  }
-  const dayTxt = { 18: ' · 18 Dec only centres', '17-18': ' · Delhi & Gurugram (17 or 18 Dec)', evoting: ' · E-voting' }[LS.polldate] || '';
+  const dayTxt = { '17-18': ' · Polling booths (17 or 18 Dec)', evoting: ' · E-voting' }[LS.polldate] || '';
   const grpTxt = { referenced: ' · referenced voters', others: ' · Others (no reference)' }[LS.refgroup] || '';
-  $('#summary').textContent = `${d.total} member${d.total === 1 ? '' : 's'}${grpTxt}${dayTxt}${LS.dayNote ? ' · none of your voters poll on 18 Dec only, so showing all' : ''}`;
-  LS.dayNote = false;
+  $('#summary').textContent = `${d.total} member${d.total === 1 ? '' : 's'}${grpTxt}${dayTxt}`;
   $('#list').innerHTML = d.rows.map(memberCard).join('') || '<div class="card muted">No members match.</div>';
   $$('#list .member').forEach(el => { el.onclick = e => { if (!e.target.closest('a')) location.hash = `#/m/${el.dataset.id}`; }; });
   wireMarkVoted($('#list'), d.rows, loadList);
@@ -292,9 +286,10 @@ function pager(d, go) {
   $('#next').onclick = () => { go(d.offset + d.limit); window.scrollTo(0, 0); };
 }
 
-const POLL_DATE = { '17-18': '17 or 18 Dec', 18: '18 Dec', evoting: 'the e-voting window' };
-const POLL_OPTS = `<option value="">Any polling day</option><option value="18">18 Dec only (other centres)</option><option value="17-18">17 or 18 Dec (Delhi &amp; Gurugram)</option><option value="evoting">E-voting</option>`;
-const dayPill = d => (d === '18' ? '<span class="pill day18">Votes 18 Dec only</span>' : d === '17-18' ? '<span class="pill day1718">17 or 18 Dec</span>' : '');
+const POLL_DATE = { '17-18': '17 or 18 Dec', evoting: 'the e-voting window' };
+const POLL_OPTS = `<option value="">Any polling day</option><option value="17-18">Polling booths (17 or 18 Dec)</option><option value="evoting">E-voting</option>`;
+// Every polling booth votes on 17 or 18 Dec now, so no per-booth day badge is needed.
+const dayPill = () => '';
 
 function statusPills(m) {
   const out = [];
@@ -560,7 +555,6 @@ function boothsSection(d) {
   };
   const head = first => `<thead><tr><th>${first}</th><th>Team · votes confirmed here</th><th class="num">Confirmed at booth</th><th class="num">Committed</th><th class="num">Committed voted</th><th>Turnout</th><th class="num">Members voted</th><th class="num">1st pref</th></tr></thead>`;
   const allBooths = d.booths.filter(b => b.kind === 'booth');
-  const dayCount = k => allBooths.filter(b => !k || b.poll_day === k).length;
   const booths = allBooths.filter(b => !BV.day || b.poll_day === BV.day).filter(match).sort(sortFn);
   const bp = pageBar('page', booths.length);
   const ev = d.booths.filter(b => b.kind === 'evoting' && (n(b.members) || (team.get(b.id) || { people: [] }).people.length)).filter(match).sort(sortFn);
@@ -568,10 +562,6 @@ function boothsSection(d) {
   return `<div class="row" style="margin:18px 0 8px"><h2 class="grow" style="margin:0">Polling booths <span class="small muted">· referenced voters</span>
       ${noTeam ? `<span class="small" style="color:var(--saffron-deep)">· ${noTeam} without a team</span>` : ''}</h2>
       <div class="tabs" style="margin:0"><button class="tab ${BV.sort === 'number' ? 'on' : ''}" data-sort="number">By booth no.</button><button class="tab ${BV.sort === 'lagging' ? 'on' : ''}" data-sort="lagging">Lagging first</button></div></div>
-    <div class="tabs" id="bv-day">
-      <button class="tab ${BV.day === '18' ? 'on' : ''}" data-day="18">18 Dec only <b>${dayCount('18')}</b></button>
-      <button class="tab ${BV.day === '17-18' ? 'on' : ''}" data-day="17-18">17 &amp; 18 Dec <b>${dayCount('17-18')}</b></button>
-      <button class="tab ${BV.day === '' ? 'on' : ''}" data-day="">All <b>${dayCount('')}</b></button></div>
     <input type="search" id="bv-filter" placeholder="Filter by booth no., venue or team member" value="${esc(BV.filter)}" style="margin-bottom:8px">
     <div class="card scroll"><table class="t booths-t">${head('Booth')}
       <tbody>${booths.slice(bp.from, bp.to).map(row).join('') || '<tr><td colspan="8" class="muted">No booths match.</td></tr>'}</tbody></table></div>
@@ -598,8 +588,8 @@ function pollDayCards(rows) {
       ${pending ? `<a class="btn ${accent ? 'saffron' : ''} small" style="margin-top:8px" href="#/admin/members?group=referenced&polldate=${encodeURIComponent(key)}&vote=pending">Open the ${pending} still to vote</a>` : ''}</div>`;
   };
   return `<h2>Polling days <span class="small muted">· referenced voters</span></h2>
-    <div class="grid2">${card('18', 'Other centres · 18 Dec only', 'One day only: push these voters for 18 Dec', true)}
-      ${card('17-18', 'Delhi &amp; Gurugram · 17 &amp; 18 Dec', 'Vote on either day')}</div>`;
+    <div class="grid2">${card('17-18', 'Polling booths · 17 &amp; 18 Dec', 'Every booth voter can vote on either day', true)}
+      ${card('evoting', 'E-voting', 'Voters in e-voting groups')}</div>`;
 }
 
 async function renderDash() {
@@ -650,7 +640,6 @@ async function renderDash() {
       $$('#booths-sec [data-booth]').forEach(td => { td.onclick = () => { location.hash = `#/admin/members?group=referenced&booth=${td.dataset.booth}`; }; });
       const redraw = () => { $('#booths-sec').innerHTML = boothsSection(d); wireBooths(); };
       $$('#booths-sec [data-sort]').forEach(bt => { bt.onclick = () => { BV.sort = bt.dataset.sort; BV.page = 0; BV.evPage = 0; redraw(); }; });
-      $$('#booths-sec [data-day]').forEach(bt => { bt.onclick = () => { BV.day = bt.dataset.day; BV.page = 0; redraw(); }; });
       $$('#booths-sec [data-pg]').forEach(bt => { bt.onclick = () => { BV[bt.dataset.pg] = Number(bt.dataset.to); redraw(); }; });
       const inp = $('#bv-filter');
       inp.oninput = () => {
@@ -748,7 +737,7 @@ async function renderAdminMembers() {
     if (AM.ref.startsWith('n:')) p.set('ref_name', AM.ref.slice(2));
     if (AM.ref.startsWith('u:')) p.set('ref_user', AM.ref.slice(2));
     const d = await api('/api/members?' + p);
-    const dayTxt = { 18: ' · 18 Dec only centres', '17-18': ' · Delhi & Gurugram (17 or 18 Dec)', evoting: ' · E-voting' }[AM.polldate] || '';
+    const dayTxt = { '17-18': ' · Polling booths (17 or 18 Dec)', evoting: ' · E-voting' }[AM.polldate] || '';
     $('#summary').textContent = `${d.total} member${d.total === 1 ? '' : 's'}${AM.group === 'others' ? ' · Others (no named reference)' : ''}${dayTxt}`;
     $('#rows').innerHTML = d.rows.map(m => `<tr class="click" data-id="${m.id}"><td>${photo(m)}</td>
       <td><b>${esc(m.name)}</b><div class="small muted">${esc(m.membership_no)} · ${esc(m.mobile || '')}</div></td>
@@ -1015,7 +1004,7 @@ function renderImport() {
 function renderTemplates() {
   const label = { reminder_whatsapp: 'WhatsApp reminder — booth voters', reminder_evoting_whatsapp: 'WhatsApp reminder — e-voting members', thankyou_whatsapp: 'WhatsApp thank-you', reminder_email: 'Email reminder', thankyou_email: 'Automatic thank-you email' };
   app.innerHTML = `<h1>Messages</h1>
-    <p class="small muted">Placeholders: {name} member's name · {booth} booth name · {booth_address} booth address · {poll_date} polling day ("17 or 18 Dec" for Delhi &amp; Gurugram, "18 Dec" elsewhere) · {sender} the team member sending it. Team members cannot edit these.</p>
+    <p class="small muted">Placeholders: {name} member's name · {booth} booth name · {booth_address} booth address · {poll_date} polling day ("17 or 18 Dec" for booth voters, "the e-voting window" for e-voting) · {sender} the team member sending it. Team members cannot edit these.</p>
     <form id="tf">${S.templates.map((t, i) => `<div class="card"><b>${label[t.key] || t.key}</b> <span class="pill">${t.lang === 'hi' ? 'हिंदी' : 'English'}</span>
       ${t.key.endsWith('_email') ? `<label class="field" style="margin-top:8px"><span>Subject</span><input type="text" data-i="${i}" data-f="subject" value="${esc(t.subject || '')}"></label>` : ''}
       <label class="field" style="margin-top:8px"><span>Message</span><textarea data-i="${i}" data-f="body">${esc(t.body)}</textarea></label></div>`).join('')}

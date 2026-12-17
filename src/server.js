@@ -159,7 +159,7 @@ app.get('/api/members', auth.requireAuth, (req, res) => {
     where.push(`(m.name LIKE @q OR m.membership_no LIKE @q OR m.member_no LIKE @q OR m.mobile LIKE @q OR m.city LIKE @q
       OR m.designation LIKE @q OR m.ref1 LIKE @q OR m.ref2 LIKE @q OR m.ref3 LIKE @q)`);
   }
-  if (['17-18', '18', 'evoting'].includes(req.query.polldate)) {
+  if (['17-18', 'evoting'].includes(req.query.polldate)) {
     params.pd = req.query.polldate;
     where.push(`m.booth_id IN (SELECT b.id FROM booths b WHERE ${pollDay('b')} = @pd)`);
   }
@@ -683,7 +683,7 @@ admin.get('/dashboard', (req, res) => {
     FROM booths b LEFT JOIN booth_assignments a ON a.booth_id = b.id LEFT JOIN users u ON u.id = a.user_id
     WHERE b.kind = 'booth' OR a.user_id IS NOT NULL
     ORDER BY b.kind, b.id, u.name`).all();
-  // Referenced voters by polling day, to push the 18 Dec-only centres.
+  // Referenced voters by polling day: polling booths (17 or 18 Dec) and e-voting.
   const pollDays = db.prepare(`SELECT ${pollDay('b')} AS day, COUNT(*) AS referenced,
       SUM(m.vote_status = 'Voted') AS voted,
       SUM(m.support_status = 'Committed') AS committed,
@@ -722,7 +722,11 @@ const pub = path.join(__dirname, '..', 'public');
 // express.static skips dot-folders, so serve it explicitly.
 app.get('/.well-known/assetlinks.json', (req, res) => { res.type('application/json'); res.setHeader('Cache-Control', 'public, max-age=3600'); res.sendFile(path.join(pub, '.well-known', 'assetlinks.json')); });
 app.get('/sw.js', (req, res) => { res.setHeader('Cache-Control', 'no-cache'); res.sendFile(path.join(pub, 'sw.js')); });
-app.use(express.static(pub, { index: 'index.html', maxAge: '1h' }));
+// The app's code (page, script, styles, manifest) is re-checked on every load (a cheap 304 when unchanged),
+// so a deploy reaches phones at once; images and fonts may be reused for an hour.
+app.use(express.static(pub, { index: 'index.html', maxAge: '1h', setHeaders: (res, file) => {
+  if (/\.(html|js|css|webmanifest)$/i.test(file)) res.setHeader('Cache-Control', 'no-cache');
+} }));
 app.get('*', (req, res) => res.sendFile(path.join(pub, 'index.html')));
 
 app.use((err, req, res, next) => { // eslint-disable-line no-unused-vars

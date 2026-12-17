@@ -187,11 +187,9 @@ const REF_PAIRS = `SELECT user_id, member_id FROM member_references
   UNION SELECT n.user_id, m.id FROM members m JOIN user_ref_names n ON n.ref_name = TRIM(m.ref1)
   UNION SELECT n.user_id, m.id FROM members m JOIN user_ref_names n ON n.ref_name = TRIM(m.ref2)
   UNION SELECT n.user_id, m.id FROM members m JOIN user_ref_names n ON n.ref_name = TRIM(m.ref3)`;
-// Polling day by centre: Delhi & Gurugram vote on 17 or 18 Dec, every other centre on 18 Dec only.
-const pollDay = b => `(CASE WHEN ${b}.id IS NULL THEN NULL WHEN ${b}.kind = 'evoting' THEN 'evoting'
-  WHEN ${b}.city LIKE '%delhi%' OR ${b}.state LIKE '%delhi%' OR ${b}.city LIKE '%gurugram%' OR ${b}.city LIKE '%gurgaon%' THEN '17-18'
-  ELSE '18' END)`;
-const POLL_DATE_TEXT = { '17-18': '17 or 18 Dec', '18': '18 Dec', evoting: 'the e-voting window' };
+// Polling day: every polling booth votes on 17 or 18 Dec; e-voting groups use the e-voting window.
+const pollDay = b => `(CASE WHEN ${b}.id IS NULL THEN NULL WHEN ${b}.kind = 'evoting' THEN 'evoting' ELSE '17-18' END)`;
+const POLL_DATE_TEXT = { '17-18': '17 or 18 Dec', evoting: 'the e-voting window' };
 
 // Default message templates (editable by admins in the app).
 const seedTpl = db.prepare('INSERT OR IGNORE INTO templates (key, lang, subject, body) VALUES (?,?,?,?)');
