@@ -142,6 +142,8 @@ label.field > span { display: block; margin-bottom: 4px; }
 .kpi { background: #fff; border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; box-shadow: var(--shadow); }
 .kpi b { display: block; font-size: 28px; font-weight: 800; color: var(--royal); letter-spacing: -.02em; }
 .kpi span { color: var(--muted); font-size: 13px; }
+a.kpi { text-decoration: none; color: inherit; }
+a.kpi:hover { border-color: var(--royal); }
 .kpi.accent { border-top: 4px solid var(--saffron); }
 
 .bar { height: 10px; border-radius: 6px; background: #eef0f5; overflow: hidden; min-width: 60px; }

@@ -518,16 +518,17 @@ function citiesSection(d) {
   const f = BV.cityFilter.trim().toLowerCase();
   const rows = all.filter(c => !f || c.city.toLowerCase().includes(f));
   const sum = k => rows.reduce((s, c) => s + n(c[k]), 0);
-  const T = { total: sum('total'), referenced: sum('referenced'), committed: sum('committed'), voted: sum('voted'), first_pref: sum('first_pref') };
+  const T = { total: sum('total'), referenced: sum('referenced'), committed: sum('committed'), voted: sum('voted'), first_pref: sum('first_pref'), wrong_number: sum('wrong_number') };
   const p = pageBar('cityPage', rows.length);
   const tr = (c, cls = '') => `<tr${cls}><td>${cls ? '<b>' + esc(c.city) + '</b>' : esc(c.city)}</td><td class="num"><b>${n(c.total).toLocaleString('en-IN')}</b></td>
     <td class="num">${n(c.referenced).toLocaleString('en-IN')}</td><td class="num">${n(c.committed).toLocaleString('en-IN')}</td>
     <td class="num">${n(c.voted).toLocaleString('en-IN')}</td><td class="num">${n(c.first_pref).toLocaleString('en-IN')}</td>
+    <td class="num">${n(c.wrong_number).toLocaleString('en-IN')}</td>
     <td style="width:110px"><div class="bar"><i style="width:${pct(c.voted, c.total)}%"></i></div><div class="small muted">${pct(c.voted, c.total)}%</div></td></tr>`;
   return `<h2>City-wise voters <span class="small muted">· all voters on the list · ${all.length} cities</span></h2>
     <input type="search" id="cv-filter" placeholder="Filter by city" value="${esc(BV.cityFilter)}" style="margin-bottom:8px">
-    <div class="card scroll"><table class="t"><thead><tr><th>City</th><th class="num">Total voters</th><th class="num">Referenced</th><th class="num">Committed</th><th class="num">Voted</th><th class="num">1st pref</th><th>Turnout</th></tr></thead>
-      <tbody>${rows.slice(p.from, p.to).map(c => tr(c)).join('') || '<tr><td colspan="7" class="muted">No cities match.</td></tr>'}</tbody>${rows.length ? `<tfoot>${tr({ city: f ? `Total · ${rows.length} matching cities` : 'Total · all cities', ...T }, ' style="border-top:2px solid #d1d5db;background:#f9fafb"')}</tfoot>` : ''}</table></div>
+    <div class="card scroll"><table class="t"><thead><tr><th>City</th><th class="num">Total voters</th><th class="num">Referenced</th><th class="num">Committed</th><th class="num">Voted</th><th class="num">1st pref</th><th class="num">Wrong number</th><th>Turnout</th></tr></thead>
+      <tbody>${rows.slice(p.from, p.to).map(c => tr(c)).join('') || '<tr><td colspan="8" class="muted">No cities match.</td></tr>'}</tbody>${rows.length ? `<tfoot>${tr({ city: f ? `Total · ${rows.length} matching cities` : 'Total · all cities', ...T }, ' style="border-top:2px solid #d1d5db;background:#f9fafb"')}</tfoot>` : ''}</table></div>
     ${p.bar}`;
 }
 // One table per booth type: booth, its team (votes each confirmed there) and turnout.
@@ -622,6 +623,7 @@ async function renderDash() {
         <div class="kpi"><b>${n(h.voted_elsewhere)}</b><span>Voted at another booth</span></div>
         <div class="kpi"><b>${n(h.voted_evoting)}</b><span>Voted by e-voting</span></div>
         <div class="kpi accent"><b>${pct(h.referenced_voted, h.referenced)}%</b><span>Turnout · ${n(h.referenced_voted)} of ${n(h.referenced)} referenced</span></div>
+        <a class="kpi" href="#/admin/members?group=referenced&vote=&support=Wrong%20number" title="Open these members"><b>${n(h.wrong_number)}</b><span>Wrong number · ${n(h.wrong_number_all)} among all voters</span></a>
       </div>
       ${d.mismatches ? `<div class="notice" style="margin-top:10px">${d.mismatches} member(s) have conflicting preference confirmations. Open them from Members to check.</div>` : ''}
 
@@ -692,6 +694,7 @@ async function renderAdminMembers() {
   if (qs.group !== undefined) { AM.group = qs.group; AM.offset = 0; AM.ref = ''; AM.booth = ''; AM.polldate = ''; }
   if (qs.polldate !== undefined) { AM.polldate = qs.polldate; AM.offset = 0; }
   if (qs.vote !== undefined) { AM.vote = qs.vote; AM.offset = 0; }
+  if (qs.support !== undefined) { AM.support = qs.support; AM.offset = 0; }
   if (qs.booth !== undefined) { AM.booth = qs.booth; AM.offset = 0; }
   if (qs.ref !== undefined) { AM.ref = qs.ref; AM.offset = 0; }
   if (qs.refname !== undefined) { AM.ref = 'n:' + qs.refname; AM.group = 'referenced'; AM.offset = 0; }

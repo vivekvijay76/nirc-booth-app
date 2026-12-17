@@ -642,6 +642,8 @@ admin.get('/dashboard', (req, res) => {
       SUM(voted_mode = 'other') AS voted_elsewhere,
       SUM(voted_mode = 'evoting') AS voted_evoting,
       SUM(vote_status = 'Voted' AND preference = 1) AS first_pref,
+      SUM(support_status = 'Wrong number') AS wrong_number,
+      (SELECT COUNT(*) FROM members WHERE support_status = 'Wrong number') AS wrong_number_all,
       COUNT(*) AS referenced,
       SUM(vote_status = 'Voted') AS referenced_voted
     FROM members m WHERE ${HAS_REF}`);
@@ -694,7 +696,8 @@ admin.get('/dashboard', (req, res) => {
       SUM(${HAS_REF}) AS referenced,
       SUM(m.support_status = 'Committed') AS committed,
       SUM(m.vote_status = 'Voted') AS voted,
-      SUM(m.vote_status = 'Voted' AND m.preference = 1) AS first_pref
+      SUM(m.vote_status = 'Voted' AND m.preference = 1) AS first_pref,
+      SUM(m.support_status = 'Wrong number') AS wrong_number
     FROM members m GROUP BY 1 ORDER BY total DESC, city`).all();
   res.json({ headline, prefs, pollDays, booths, boothTeam, leaderboard, mismatches, recent, cities, at: new Date().toISOString() });
 });
