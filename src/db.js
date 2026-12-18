@@ -209,6 +209,8 @@ seedTpl.run('reminder_email', 'en', 'A gentle reminder from CS Jha Suman Kumar\'
   'Dear {name},\n\nA gentle reminder to cast your vote on {poll_date} (8 AM to 8 PM) at {booth}, {booth_address}.\n\nWarm regards,\n{sender}\nTeam CS Jha Suman Kumar');
 seedTpl.run('thankyou_email', 'en', 'Thank you, {name}',
   'Dear {name},\n\nThank you for taking the time to vote today. Your support means a great deal to CS Jha Suman Kumar and the whole team.\n\nProfession First. Always.\n\nWarm regards,\nTeam CS Jha Suman Kumar');
+seedTpl.run('gratitude_email', 'en', 'Heartfelt Thanks for Your Support and Trust',
+  'Dear Professional Colleagues,\n\nAs the voting concludes, I extend my heartfelt gratitude to all of you who have supported me, reposed your faith in me and stood by me throughout this election journey.\n\nYour encouragement, goodwill and constructive support have further strengthened my commitment to serving our esteemed profession.\n\nWith your blessings, if elected, I shall endeavour to live up to your expectations and work with utmost dedication, sincerity and inclusiveness for the advancement of our profession and the collective interests of our members.\n\nIrrespective of the election outcome, my commitment to the profession and its members shall remain unwavering.\n\nI look forward to your continued guidance, constructive suggestions and support.\n\nWith warm regards and gratitude,\nCS Suman');
 
 function audit(userId, action, detail) {
   db.prepare('INSERT INTO audit_log (user_id, action, detail) VALUES (?,?,?)')

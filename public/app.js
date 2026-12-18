@@ -81,8 +81,8 @@ function waNumber(mobile) {
   return d;
 }
 function waLink(m, key) { return `https://wa.me/${waNumber(m.mobile)}?text=${encodeURIComponent(fill(tpl(key).body, m))}`; }
-function mailLink(m) {
-  const t = tpl('reminder_email');
+function mailLink(m, key = 'reminder_email') {
+  const t = tpl(key);
   return `mailto:${encodeURIComponent(m.email || '')}?subject=${encodeURIComponent(fill(t.subject, m))}&body=${encodeURIComponent(fill(t.body, m))}`;
 }
 const reminderKey = m => (m.booth_kind === 'evoting' ? 'reminder_evoting_whatsapp' : 'reminder_whatsapp');
@@ -91,8 +91,11 @@ function contactButtons(m, cls = '') {
     ${m.mobile ? `<a class="btn small" href="tel:${esc(m.mobile)}" data-log="call" data-id="${m.id}">Call</a>` : ''}
     ${m.mobile ? `<a class="btn small wa" href="${esc(waLink(m, reminderKey(m)))}" target="_blank" rel="noopener" data-log="whatsapp" data-id="${m.id}">WhatsApp</a>` : ''}
     ${m.email ? `<a class="btn small" href="${esc(mailLink(m))}" data-log="email" data-id="${m.id}">Email</a>` : ''}
+    ${thanksMailButton(m)}
   </div>`;
 }
+// Gratitude email ("Heartfelt Thanks…"), for every member with an email, voted or not.
+const thanksMailButton = m => (m.email ? `<a class="btn small" href="${esc(mailLink(m, 'gratitude_email'))}" data-log="email" data-purpose="thankyou" data-id="${m.id}">Email thanks</a>` : '');
 // Log every contact action; the link itself opens the dialler / WhatsApp / mail app.
 document.addEventListener('click', e => {
   const a = e.target.closest('a[data-log]');
@@ -337,7 +340,7 @@ function memberCard(m) {
       ${m.reference_names ? `<div class="meta">Ref: ${esc(m.reference_names)}</div>` : ''}
       <div>${statusPills(m)}</div>
     </div></div>
-    ${m.vote_status !== 'Voted' ? contactButtons(m) + `<div class="quick">${markVotedButton(m)}</div>` : ''}
+    ${m.vote_status !== 'Voted' ? contactButtons(m) + `<div class="quick">${markVotedButton(m)}</div>` : (m.email ? `<div class="quick">${thanksMailButton(m)}</div>` : '')}
   </div>`;
 }
 
@@ -1027,7 +1030,7 @@ function renderImport() {
 
 // ---------- admin: message templates ----------
 function renderTemplates() {
-  const label = { reminder_whatsapp: 'WhatsApp reminder — booth voters', reminder_evoting_whatsapp: 'WhatsApp reminder — e-voting members', thankyou_whatsapp: 'WhatsApp thank-you', reminder_email: 'Email reminder', thankyou_email: 'Automatic thank-you email' };
+  const label = { reminder_whatsapp: 'WhatsApp reminder — booth voters', reminder_evoting_whatsapp: 'WhatsApp reminder — e-voting members', thankyou_whatsapp: 'WhatsApp thank-you', reminder_email: 'Email reminder', thankyou_email: 'Automatic thank-you email', gratitude_email: 'Email — heartfelt thanks for support (Email thanks button)' };
   app.innerHTML = `<h1>Messages</h1>
     <p class="small muted">Placeholders: {name} member's name · {booth} booth name · {booth_address} booth address · {poll_date} polling day ("17 or 18 Dec" for booth voters, "the e-voting window" for e-voting) · {sender} the team member sending it. Team members cannot edit these.</p>
     <form id="tf">${S.templates.map((t, i) => `<div class="card"><b>${label[t.key] || t.key}</b> <span class="pill">${t.lang === 'hi' ? 'हिंदी' : 'English'}</span>
