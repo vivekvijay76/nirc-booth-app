@@ -221,7 +221,8 @@ function renderLogin() {
 
 // ---------- team: my list ----------
 // My list opens on referenced voters still to vote, all polling days.
-const LS = { scope: 'mine', refgroup: 'referenced', vote: 'pending', support: '', q: '', polldate: '', offset: 0 };
+const LS = { scope: 'mine', refgroup: 'referenced', vote: 'pending', support: '', q: '', polldate: '', nameFrom: '', nameTo: '', offset: 0 };
+const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
 async function renderList() {
   const me = S.me;
   const hasBooth = me.booths.length > 0, hasRef = me.refCount > 0;
@@ -243,6 +244,13 @@ async function renderList() {
       <select id="support"><option value="">Any support</option><option>Committed</option><option>Leaning</option><option>Unknown</option><option>Not with us</option><option>Wrong number</option></select>
       <select id="refgroup" style="grid-column:1/-1"><option value="referenced">Referenced voters only</option><option value="others">Others (no reference)</option><option value="">All voters</option></select>
       <select id="polldate" style="grid-column:1/-1">${POLL_OPTS}</select>
+      <div class="row" style="grid-column:1/-1;gap:6px;align-items:center;flex-wrap:nowrap">
+        <span class="small muted" style="white-space:nowrap">Name from</span>
+        <select id="name-from" class="grow"><option value="">A</option>${LETTERS.slice(1).map(l => `<option>${l}</option>`).join('')}</select>
+        <span class="small muted">to</span>
+        <select id="name-to" class="grow">${LETTERS.slice(0, -1).map(l => `<option>${l}</option>`).join('')}<option value="">Z</option></select>
+        <button type="button" class="btn small" id="name-clear" ${LS.nameFrom || LS.nameTo ? '' : 'hidden'}>Clear</button>
+      </div>
     </div>
     <div id="summary" class="small muted"></div>
     <div id="list"></div>
@@ -256,6 +264,13 @@ async function renderList() {
   $('#support').onchange = e => { LS.support = e.target.value; LS.offset = 0; loadList(); };
   $('#polldate').value = LS.polldate || '';
   $('#polldate').onchange = e => { LS.polldate = e.target.value; LS.offset = 0; loadList(); };
+  $('#name-from').value = LS.nameFrom; $('#name-to').value = LS.nameTo;
+  const nameChange = () => {
+    LS.nameFrom = $('#name-from').value; LS.nameTo = $('#name-to').value; LS.offset = 0;
+    $('#name-clear').hidden = !(LS.nameFrom || LS.nameTo); loadList();
+  };
+  $('#name-from').onchange = nameChange; $('#name-to').onchange = nameChange;
+  $('#name-clear').onclick = () => { $('#name-from').value = ''; $('#name-to').value = ''; nameChange(); };
   $('#refgroup').value = LS.refgroup;
   $('#refgroup').onchange = e => { LS.refgroup = e.target.value; LS.offset = 0; loadList(); };
   let t;
@@ -264,11 +279,13 @@ async function renderList() {
 }
 
 async function loadList() {
-  const p = new URLSearchParams({ scope: LS.scope, refgroup: LS.refgroup, vote: LS.vote, support: LS.support, polldate: LS.polldate || '', q: LS.q, offset: LS.offset, limit: 50 });
+  const p = new URLSearchParams({ scope: LS.scope, refgroup: LS.refgroup, vote: LS.vote, support: LS.support, polldate: LS.polldate || '', q: LS.q, offset: LS.offset, limit: 50,
+    name_from: LS.nameFrom, name_to: LS.nameTo });
   const d = await api('/api/members?' + p);
   const dayTxt = { '17-18': ' · Polling booths (17 or 18 Dec)', evoting: ' · E-voting' }[LS.polldate] || '';
   const grpTxt = { referenced: ' · referenced voters', others: ' · Others (no reference)' }[LS.refgroup] || '';
-  $('#summary').textContent = `${d.total} member${d.total === 1 ? '' : 's'}${grpTxt}${dayTxt}`;
+  const rangeTxt = LS.nameFrom || LS.nameTo ? ` · names ${[LS.nameFrom || 'A', LS.nameTo || 'Z'].sort().join('–')}, sorted by name` : '';
+  $('#summary').textContent = `${d.total} member${d.total === 1 ? '' : 's'}${grpTxt}${dayTxt}${rangeTxt}`;
   $('#list').innerHTML = d.rows.map(memberCard).join('') || '<div class="card muted">No members match.</div>';
   $$('#list .member').forEach(el => { el.onclick = e => { if (!e.target.closest('a')) location.hash = `#/m/${el.dataset.id}`; }; });
   wireMarkVoted($('#list'), d.rows, loadList);

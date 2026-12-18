@@ -173,6 +173,14 @@ app.get('/api/members', auth.requireAuth, (req, res) => {
   if (req.query.vote === 'voted') where.push("m.vote_status = 'Voted'");
   if (req.query.support) { params.support = req.query.support; where.push('m.support_status = @support'); }
   if (req.query.booth_id) { params.booth = Number(req.query.booth_id); where.push('m.booth_id = @booth'); }
+  // Name range by first letter, e.g. A to F (either end may be left open).
+  const letter = v => (/^[A-Z]$/i.test(String(v || '')) ? String(v).toUpperCase() : null);
+  const nf = letter(req.query.name_from), nt = letter(req.query.name_to);
+  const byName = !!(nf || nt);
+  if (byName) {
+    Object.assign(params, { nf: nf || 'A', nt: nt || 'Z' });
+    where.push("UPPER(SUBSTR(LTRIM(m.name), 1, 1)) BETWEEN MIN(@nf, @nt) AND MAX(@nf, @nt)");
+  }
   if (req.query.ref_user && admin) {
     params.refu = Number(req.query.ref_user);
     where.push(myRefs('@refu'));
@@ -183,7 +191,7 @@ app.get('/api/members', auth.requireAuth, (req, res) => {
   const w = where.length ? `WHERE ${where.join(' AND ')}` : '';
   const total = db.prepare(`SELECT COUNT(*) AS n FROM members m ${w}`).get(params).n;
   const rows = db.prepare(`${MEMBER_SELECT} ${w}
-    ORDER BY CASE m.support_status WHEN 'Committed' THEN 0 WHEN 'Leaning' THEN 1 WHEN 'Unknown' THEN 2 ELSE 3 END,
+    ORDER BY ${byName ? 'LTRIM(m.name) COLLATE NOCASE, ' : ''}CASE m.support_status WHEN 'Committed' THEN 0 WHEN 'Leaning' THEN 1 WHEN 'Unknown' THEN 2 ELSE 3 END,
       m.vote_status = 'Voted', m.name LIMIT @limit OFFSET @offset`).all({ ...params, limit, offset });
   if (!admin || scope !== 'all') {
     const myBooths = new Set(db.prepare('SELECT booth_id FROM booth_assignments WHERE user_id = ?').all(u.id).map(r => r.booth_id));
