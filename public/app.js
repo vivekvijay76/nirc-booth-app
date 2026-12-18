@@ -223,6 +223,24 @@ function renderLogin() {
 // My list opens on referenced voters still to vote, all polling days.
 const LS = { scope: 'mine', refgroup: 'referenced', vote: 'pending', support: '', q: '', polldate: '', nameFrom: '', nameTo: '', offset: 0 };
 const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
+// "Name from [A] to [Z]" pickers; state lives in st.nameFrom / st.nameTo ('' = open end).
+const nameRangeRow = st => `<div class="row" style="grid-column:1/-1;gap:6px;align-items:center;flex-wrap:nowrap">
+    <span class="small muted" style="white-space:nowrap">Name from</span>
+    <select id="name-from" class="grow"><option value="">A</option>${LETTERS.slice(1).map(l => `<option>${l}</option>`).join('')}</select>
+    <span class="small muted">to</span>
+    <select id="name-to" class="grow">${LETTERS.slice(0, -1).map(l => `<option>${l}</option>`).join('')}<option value="">Z</option></select>
+    <button type="button" class="btn small" id="name-clear" ${st.nameFrom || st.nameTo ? '' : 'hidden'}>Clear</button>
+  </div>`;
+function wireNameRange(st, reload) {
+  $('#name-from').value = st.nameFrom; $('#name-to').value = st.nameTo;
+  const change = () => {
+    st.nameFrom = $('#name-from').value; st.nameTo = $('#name-to').value; st.offset = 0;
+    $('#name-clear').hidden = !(st.nameFrom || st.nameTo); reload();
+  };
+  $('#name-from').onchange = change; $('#name-to').onchange = change;
+  $('#name-clear').onclick = () => { $('#name-from').value = ''; $('#name-to').value = ''; change(); };
+}
+const nameRangeTxt = st => (st.nameFrom || st.nameTo ? ` · names ${[st.nameFrom || 'A', st.nameTo || 'Z'].sort().join('–')}, sorted by name` : '');
 async function renderList() {
   const me = S.me;
   const hasBooth = me.booths.length > 0, hasRef = me.refCount > 0;
@@ -244,13 +262,7 @@ async function renderList() {
       <select id="support"><option value="">Any support</option><option>Committed</option><option>Leaning</option><option>Unknown</option><option>Not with us</option><option>Wrong number</option></select>
       <select id="refgroup" style="grid-column:1/-1"><option value="referenced">Referenced voters only</option><option value="others">Others (no reference)</option><option value="">All voters</option></select>
       <select id="polldate" style="grid-column:1/-1">${POLL_OPTS}</select>
-      <div class="row" style="grid-column:1/-1;gap:6px;align-items:center;flex-wrap:nowrap">
-        <span class="small muted" style="white-space:nowrap">Name from</span>
-        <select id="name-from" class="grow"><option value="">A</option>${LETTERS.slice(1).map(l => `<option>${l}</option>`).join('')}</select>
-        <span class="small muted">to</span>
-        <select id="name-to" class="grow">${LETTERS.slice(0, -1).map(l => `<option>${l}</option>`).join('')}<option value="">Z</option></select>
-        <button type="button" class="btn small" id="name-clear" ${LS.nameFrom || LS.nameTo ? '' : 'hidden'}>Clear</button>
-      </div>
+      ${nameRangeRow(LS)}
     </div>
     <div id="summary" class="small muted"></div>
     <div id="list"></div>
@@ -264,13 +276,7 @@ async function renderList() {
   $('#support').onchange = e => { LS.support = e.target.value; LS.offset = 0; loadList(); };
   $('#polldate').value = LS.polldate || '';
   $('#polldate').onchange = e => { LS.polldate = e.target.value; LS.offset = 0; loadList(); };
-  $('#name-from').value = LS.nameFrom; $('#name-to').value = LS.nameTo;
-  const nameChange = () => {
-    LS.nameFrom = $('#name-from').value; LS.nameTo = $('#name-to').value; LS.offset = 0;
-    $('#name-clear').hidden = !(LS.nameFrom || LS.nameTo); loadList();
-  };
-  $('#name-from').onchange = nameChange; $('#name-to').onchange = nameChange;
-  $('#name-clear').onclick = () => { $('#name-from').value = ''; $('#name-to').value = ''; nameChange(); };
+  wireNameRange(LS, loadList);
   $('#refgroup').value = LS.refgroup;
   $('#refgroup').onchange = e => { LS.refgroup = e.target.value; LS.offset = 0; loadList(); };
   let t;
@@ -284,8 +290,7 @@ async function loadList() {
   const d = await api('/api/members?' + p);
   const dayTxt = { '17-18': ' · Polling booths (17 or 18 Dec)', evoting: ' · E-voting' }[LS.polldate] || '';
   const grpTxt = { referenced: ' · referenced voters', others: ' · Others (no reference)' }[LS.refgroup] || '';
-  const rangeTxt = LS.nameFrom || LS.nameTo ? ` · names ${[LS.nameFrom || 'A', LS.nameTo || 'Z'].sort().join('–')}, sorted by name` : '';
-  $('#summary').textContent = `${d.total} member${d.total === 1 ? '' : 's'}${grpTxt}${dayTxt}${rangeTxt}`;
+  $('#summary').textContent = `${d.total} member${d.total === 1 ? '' : 's'}${grpTxt}${dayTxt}${nameRangeTxt(LS)}`;
   $('#list').innerHTML = d.rows.map(memberCard).join('') || '<div class="card muted">No members match.</div>';
   $$('#list .member').forEach(el => { el.onclick = e => { if (!e.target.closest('a')) location.hash = `#/m/${el.dataset.id}`; }; });
   wireMarkVoted($('#list'), d.rows, loadList);
@@ -694,7 +699,7 @@ async function renderDash() {
 // ---------- admin: members ----------
 const refList = m => [m.ref1, m.ref2, m.ref3].filter(Boolean).flatMap(r => String(r).split(/,\s*/)).filter(Boolean);
 // Members opens on referenced voters, all polling days; change the filters to narrow it.
-const AM = { group: 'referenced', q: '', booth: '', support: '', vote: '', ref: '', polldate: '', offset: 0 };
+const AM = { group: 'referenced', q: '', booth: '', support: '', vote: '', ref: '', polldate: '', nameFrom: '', nameTo: '', offset: 0 };
 async function renderAdminMembers() {
   const qs = query();
   if (qs.group !== undefined) { AM.group = qs.group; AM.offset = 0; AM.ref = ''; AM.booth = ''; AM.polldate = ''; }
@@ -735,6 +740,7 @@ async function renderAdminMembers() {
       <select id="ref" style="grid-column:1/-1"><option value="">Any reference</option>
         <optgroup label="${isAdmin ? 'Reference (from member list)' : 'My reference lists'}">${refs.rows.map(r => `<option value="n:${esc(r.name)}">${esc(r.name)}${r.members != null ? ` (${r.members})` : ''}</option>`).join('')}</optgroup>
         ${users.some(u => u.ref_count) ? `<optgroup label="Team member follow-up">${users.filter(u => u.ref_count).sort((a, b) => a.name.trim().localeCompare(b.name.trim(), 'en', { sensitivity: 'base' })).map(u => `<option value="u:${u.id}">${esc(u.name)} (${u.ref_count})</option>`).join('')}</optgroup>` : ''}</select>
+      ${nameRangeRow(AM)}
     </div>
     <div id="summary" class="small muted"></div>
     <div class="card scroll"><table class="t"><thead><tr><th></th><th>Member</th><th>Booth</th><th>Reference</th><th>Status</th></tr></thead><tbody id="rows"></tbody></table></div>
@@ -747,15 +753,17 @@ async function renderAdminMembers() {
     AM[k] = e.target.value; AM.offset = 0;
     if (k === 'ref' && AM.ref && AM.group === 'others') { AM.group = 'referenced'; drawGroups(); }
     load(); }; });
+  wireNameRange(AM, () => load());
   let t;
   $('#q').oninput = e => { clearTimeout(t); t = setTimeout(() => { AM.q = e.target.value; AM.offset = 0; load(); }, 300); };
   async function load() {
-    const p = new URLSearchParams({ scope: isAdmin ? 'all' : 'mine', refgroup: AM.group, q: AM.q, booth_id: AM.booth, support: AM.support, vote: AM.vote, polldate: AM.polldate, offset: AM.offset, limit: 50 });
+    const p = new URLSearchParams({ scope: isAdmin ? 'all' : 'mine', refgroup: AM.group, q: AM.q, booth_id: AM.booth, support: AM.support, vote: AM.vote, polldate: AM.polldate, offset: AM.offset, limit: 50,
+      name_from: AM.nameFrom, name_to: AM.nameTo });
     if (AM.ref.startsWith('n:')) p.set('ref_name', AM.ref.slice(2));
     if (AM.ref.startsWith('u:')) p.set('ref_user', AM.ref.slice(2));
     const d = await api('/api/members?' + p);
     const dayTxt = { '17-18': ' · Polling booths (17 or 18 Dec)', evoting: ' · E-voting' }[AM.polldate] || '';
-    $('#summary').textContent = `${d.total} member${d.total === 1 ? '' : 's'}${AM.group === 'others' ? ' · Others (no named reference)' : ''}${dayTxt}`;
+    $('#summary').textContent = `${d.total} member${d.total === 1 ? '' : 's'}${AM.group === 'others' ? ' · Others (no named reference)' : ''}${dayTxt}${nameRangeTxt(AM)}`;
     $('#rows').innerHTML = d.rows.map(m => `<tr class="click" data-id="${m.id}"><td>${photo(m)}</td>
       <td><b>${esc(m.name)}</b><div class="small muted">${esc(m.membership_no)} · ${esc(m.mobile || '')}</div></td>
       <td class="small">${esc(m.booth_name || '—')}</td>
