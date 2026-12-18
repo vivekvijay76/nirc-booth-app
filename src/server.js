@@ -6,7 +6,7 @@ const crypto = require('crypto');
 const express = require('express');
 const helmet = require('helmet');
 const multer = require('multer');
-const { db, audit, DATA_DIR, HAS_REF, hasRef, myRefs, REF_PAIRS, pollDay, POLL_DATE_TEXT } = require('./db');
+const { db, audit, getSetting, setSetting, DATA_DIR, HAS_REF, hasRef, myRefs, REF_PAIRS, pollDay, POLL_DATE_TEXT } = require('./db');
 const auth = require('./auth');
 const importer = require('./importer');
 const { sendMail, mailEnabled } = require('./mail');
@@ -322,7 +322,9 @@ app.post('/api/members/:id/confirm', auth.requireAuth, wrap(async (req, res) => 
   broadcast('vote', { member: id, name: m.name, by: req.user.name, second });
 
   let email = { skipped: true };
-  if (!second && m.email && !m.opted_out && mailEnabled()) {
+  const autoEmail = getSetting('auto_email', '1') === '1';
+  if (!second && m.email && !m.opted_out && mailEnabled() && !autoEmail) email = { skipped: true, reason: 'auto_off' };
+  if (!second && m.email && !m.opted_out && mailEnabled() && autoEmail) {
     const t = db.prepare("SELECT subject, body FROM templates WHERE key = 'thankyou_email' AND lang = 'en'").get();
     const b = db.prepare(`SELECT b.name, b.address, ${pollDay('b')} AS poll_day FROM booths b WHERE b.id = ?`).get(m.booth_id) || {};
     const vars = { name: m.name, booth: b.name || '', booth_address: b.address || '', sender: req.user.name, poll_date: POLL_DATE_TEXT[b.poll_day] || '' };
@@ -600,6 +602,15 @@ admin.delete('/users/:id', (req, res) => {
   db.prepare('DELETE FROM users WHERE id = ?').run(id);
   audit(req.user.id, 'user_delete', { user: id, name: u.name, username: u.username, role: u.role });
   res.json({ ok: true });
+});
+
+// Automatic thank-you email after a vote is marked: on/off (manual emails are not affected).
+admin.get('/settings', (req, res) => res.json({ autoEmail: getSetting('auto_email', '1') === '1', mailEnabled: mailEnabled() }));
+admin.put('/settings/auto-email', (req, res) => {
+  const on = !!(req.body && req.body.on);
+  setSetting('auto_email', on ? '1' : '0');
+  audit(req.user.id, 'auto_email_' + (on ? 'on' : 'off'));
+  res.json({ autoEmail: on, mailEnabled: mailEnabled() });
 });
 
 admin.put('/templates', (req, res) => {

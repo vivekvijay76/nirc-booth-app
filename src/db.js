@@ -103,6 +103,11 @@ CREATE TABLE IF NOT EXISTS confirmations (
 );
 CREATE INDEX IF NOT EXISTS idx_conf_member ON confirmations(member_id);
 
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  value TEXT
+);
+
 CREATE TABLE IF NOT EXISTS email_sends (
   id INTEGER PRIMARY KEY,
   member_id INTEGER REFERENCES members(id) ON DELETE CASCADE,
@@ -224,9 +229,13 @@ seedTpl.run('thankyou_email', 'en', 'Thank you, {name}',
 seedTpl.run('gratitude_email', 'en', 'Heartfelt Thanks for Your Support and Trust',
   'Dear Professional Colleagues,\n\nAs the voting concludes, I extend my heartfelt gratitude to all of you who have supported me, reposed your faith in me and stood by me throughout this election journey.\n\nYour encouragement, goodwill and constructive support have further strengthened my commitment to serving our esteemed profession.\n\nWith your blessings, if elected, I shall endeavour to live up to your expectations and work with utmost dedication, sincerity and inclusiveness for the advancement of our profession and the collective interests of our members.\n\nIrrespective of the election outcome, my commitment to the profession and its members shall remain unwavering.\n\nI look forward to your continued guidance, constructive suggestions and support.\n\nWith warm regards and gratitude,\nCS Suman');
 
+// Small key/value settings (e.g. auto_email = '1' / '0').
+function getSetting(key, dflt) { const r = db.prepare('SELECT value FROM settings WHERE key = ?').get(key); return r ? r.value : dflt; }
+function setSetting(key, value) { db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, String(value)); }
+
 function audit(userId, action, detail) {
   db.prepare('INSERT INTO audit_log (user_id, action, detail) VALUES (?,?,?)')
     .run(userId || null, action, detail ? JSON.stringify(detail) : null);
 }
 
-module.exports = { db, audit, DATA_DIR, HAS_REF, hasRef, myRefs, REF_PAIRS, pollDay, POLL_DATE_TEXT };
+module.exports = { db, audit, getSetting, setSetting, DATA_DIR, HAS_REF, hasRef, myRefs, REF_PAIRS, pollDay, POLL_DATE_TEXT };

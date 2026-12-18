@@ -355,7 +355,7 @@ async function sendConfirm(m, body, done) {
       done();
       return true;
     }
-    const emailLine = r.email && r.email.sent ? 'Thank-you email sent.' : (m.email && !m.opted_out ? 'Thank-you email not sent (email service off).' : 'No email on record.');
+    const emailLine = r.email && r.email.sent ? 'Thank-you email sent.' : r.email && r.email.reason === 'auto_off' ? 'Thank-you email not sent (automatic email is off).' : (m.email && !m.opted_out ? 'Thank-you email not sent (email service off).' : 'No email on record.');
     const card = modal(`<h2 style="margin-top:0">Vote confirmed ✓</h2>
       <p><b>${esc(m.name)}</b> is marked as voted.</p><p class="small muted">${emailLine}</p>
       ${m.mobile ? `<a class="btn wa block" href="${esc(waLink(m, 'thankyou_whatsapp'))}" target="_blank" rel="noopener" data-log="whatsapp" data-purpose="thankyou" data-id="${m.id}">Send WhatsApp thank-you</a>` : ''}
@@ -1103,14 +1103,33 @@ function renderImport() {
 }
 
 // ---------- admin: message templates ----------
-function renderTemplates() {
+async function renderTemplates() {
   const label = { reminder_whatsapp: 'WhatsApp reminder — booth voters', reminder_evoting_whatsapp: 'WhatsApp reminder — e-voting members', thankyou_whatsapp: 'WhatsApp thank-you', reminder_email: 'Email reminder', thankyou_email: 'Automatic thank-you email', gratitude_email: 'Email — heartfelt thanks for support (Email thanks button)' };
+  const st = await api('/api/admin/settings').catch(() => ({ autoEmail: true, mailEnabled: true }));
   app.innerHTML = `<h1>Messages</h1>
+    <div class="card row" id="auto-email-card"><div class="grow"><b>Automatic thank-you email</b>
+        <div class="small muted" id="auto-email-txt"></div></div>
+      <button class="btn small" id="auto-email-btn" role="switch"></button></div>
     <p class="small muted">Placeholders: {name} member's name · {booth} booth name · {booth_address} booth address · {poll_date} polling day ("17 or 18 Dec" for booth voters, "the e-voting window" for e-voting) · {sender} the team member sending it. Team members cannot edit these.</p>
     <form id="tf">${S.templates.map((t, i) => `<div class="card"><b>${label[t.key] || t.key}</b> <span class="pill">${t.lang === 'hi' ? 'हिंदी' : 'English'}</span>
       ${t.key.endsWith('_email') ? `<label class="field" style="margin-top:8px"><span>Subject</span><input type="text" data-i="${i}" data-f="subject" value="${esc(t.subject || '')}"></label>` : ''}
       <label class="field" style="margin-top:8px"><span>Message</span><textarea data-i="${i}" data-f="body">${esc(t.body)}</textarea></label></div>`).join('')}
       <button class="btn primary block" type="submit">Save messages</button></form>`;
+  const paint = s => {
+    const b = $('#auto-email-btn'); b.textContent = s.autoEmail ? 'ON' : 'OFF'; b.className = 'btn small ' + (s.autoEmail ? 'primary' : '');
+    b.setAttribute('aria-checked', s.autoEmail ? 'true' : 'false'); b.dataset.on = s.autoEmail ? '1' : '0';
+    $('#auto-email-txt').innerHTML = (s.autoEmail
+      ? 'ON: the "Automatic thank-you email" message below is sent to the member when their vote is marked.'
+      : 'OFF: no email is sent automatically. Emails go out only when sent by hand (Email buttons, bulk email on References).')
+      + (s.mailEnabled ? '' : ' <span style="color:#b91c1c">Email sending is not set up on the server.</span>');
+  };
+  paint(st);
+  $('#auto-email-btn').onclick = async () => {
+    const on = $('#auto-email-btn').dataset.on !== '1';
+    if (!confirm(on ? 'Turn automatic thank-you emails ON?' : 'Turn automatic thank-you emails OFF? Only manual emails will be sent.')) return;
+    try { paint(await api('/api/admin/settings/auto-email', { method: 'PUT', body: { on } })); toast(on ? 'Automatic email is ON.' : 'Automatic email is OFF.'); }
+    catch (err) { toast(err.message, true); }
+  };
   $('#tf').onsubmit = async e => {
     e.preventDefault();
     const list = S.templates.map(t => ({ ...t }));
