@@ -103,6 +103,18 @@ CREATE TABLE IF NOT EXISTS confirmations (
 );
 CREATE INDEX IF NOT EXISTS idx_conf_member ON confirmations(member_id);
 
+CREATE TABLE IF NOT EXISTS email_sends (
+  id INTEGER PRIMARY KEY,
+  member_id INTEGER REFERENCES members(id) ON DELETE CASCADE,
+  email TEXT NOT NULL,
+  template_key TEXT NOT NULL,
+  user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  ok INTEGER NOT NULL,
+  error TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS email_sends_key ON email_sends (template_key, email);
+
 CREATE TABLE IF NOT EXISTS contact_log (
   id INTEGER PRIMARY KEY,
   member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,

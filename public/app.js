@@ -785,8 +785,11 @@ async function renderReferences() {
   const d = await api('/api/admin/references');
   const T = d.totals || {};
   const go = name => `#/admin/members?refname=${encodeURIComponent(name)}`;
+  const canMail = S.me.role === 'super_admin';
+  const cb = r => (canMail ? `<td style="width:28px"><input type="checkbox" class="refpick" value="${esc(r.name)}" aria-label="Select ${esc(r.name)}"></td>` : '');
   app.innerHTML = `
-    <div class="row"><h1 class="grow">References</h1></div>
+    <div class="row"><h1 class="grow">References</h1>${canMail ? '<button class="btn small" id="bulk-mail" disabled>Email selected</button>' : ''}</div>
+    <div id="bulk-status"></div>
     <div class="kpis">
       <div class="kpi accent"><b>${n(T.referenced)}</b><span>Members with a reference</span></div>
       <div class="kpi"><b>${d.rows.length}</b><span>Reference names</span></div>
@@ -794,12 +797,12 @@ async function renderReferences() {
       <div class="kpi"><b>${n(T.others_voted)}</b><span>Others voted</span></div>
     </div>
     <h2>By reference <span class="small muted">· from Reference 1-3 in the member list</span></h2>
-    <div class="card scroll"><table class="t"><thead><tr><th>Reference</th><th class="num">Members</th><th class="num">Committed</th><th class="num">Voted</th><th>Turnout</th><th class="num">1st pref</th></tr></thead>
-      <tbody>${d.rows.map(r => `<tr class="click" data-name="${esc(r.name)}"><td><b>${esc(r.name)}</b></td><td class="num">${r.members}</td>
+    <div class="card scroll"><table class="t"><thead><tr>${canMail ? '<th style="width:28px"><input type="checkbox" id="refpick-all" aria-label="Select all references"></th>' : ''}<th>Reference</th><th class="num">Members</th><th class="num">Committed</th><th class="num">Voted</th><th>Turnout</th><th class="num">1st pref</th></tr></thead>
+      <tbody>${d.rows.map(r => `<tr class="click" data-name="${esc(r.name)}">${cb(r)}<td><b>${esc(r.name)}</b></td><td class="num">${r.members}</td>
         <td class="num">${n(r.committed)}</td><td class="num">${n(r.voted)}</td>
         <td style="width:110px"><div class="bar"><i style="width:${pct(r.voted, r.members)}%"></i></div><div class="small muted">${pct(r.voted, r.members)}%</div></td>
-        <td class="num">${n(r.first_pref)}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">No references yet. Import the member list with Reference 1-3.</td></tr>'}</tbody>
-      ${d.rows.length ? `<tfoot><tr style="border-top:2px solid #d1d5db;background:#f9fafb"><td><b>Total · all references</b></td><td class="num"><b>${n(T.referenced)}</b></td>
+        <td class="num">${n(r.first_pref)}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">No references yet. Import the member list with Reference 1-3.</td></tr>'}</tbody>
+      ${d.rows.length ? `<tfoot><tr style="border-top:2px solid #d1d5db;background:#f9fafb">${canMail ? '<td></td>' : ''}<td><b>Total · all references</b></td><td class="num"><b>${n(T.referenced)}</b></td>
         <td class="num"><b>${n(T.ref_committed)}</b></td><td class="num"><b>${n(T.ref_voted)}</b></td>
         <td style="width:110px"><div class="bar"><i style="width:${pct(T.ref_voted, T.referenced)}%"></i></div><div class="small muted">${pct(T.ref_voted, T.referenced)}%</div></td>
         <td class="num"><b>${n(T.ref_first_pref)}</b></td></tr></tfoot>` : ''}</table></div>
@@ -807,7 +810,78 @@ async function renderReferences() {
       return d.rows.length && sum !== n(T.referenced) ? `<p class="small muted" style="margin-top:-4px">Total counts each member once. Adding up the rows gives ${sum}, because some members have more than one reference.</p>` : ''; })()}
     <div class="card row"><div class="grow"><b>Others</b><div class="small muted">Members whose reference is "Others" — the general list, kept separate.</div></div>
       <a class="btn small" href="#/admin/members?group=others">Open Others (${n(T.others)})</a></div>`;
-  $$('tr[data-name]').forEach(tr => { tr.onclick = () => { location.hash = go(tr.dataset.name); }; });
+  $$('tr[data-name]').forEach(tr => { tr.onclick = e => { if (e.target.closest('.refpick')) return; location.hash = go(tr.dataset.name); }; });
+  if (canMail) wireBulkMail(d.rows);
+}
+
+// ---------- bulk email to the members of the selected references (super admin) ----------
+function wireBulkMail(rows) {
+  const picks = () => $$('.refpick').filter(x => x.checked).map(x => x.value);
+  const btn = $('#bulk-mail');
+  const sync = () => { const p = picks(); btn.disabled = !p.length; btn.textContent = p.length ? `Email selected (${p.length})` : 'Email selected';
+    const all = $('#refpick-all'); if (all) { all.checked = p.length === rows.length; all.indeterminate = p.length > 0 && p.length < rows.length; } };
+  $$('.refpick').forEach(x => { x.onclick = e => e.stopPropagation(); x.onchange = sync; });
+  const all = $('#refpick-all'); if (all) all.onchange = () => { $$('.refpick').forEach(x => { x.checked = all.checked; }); sync(); };
+  btn.onclick = () => openBulkMail(picks());
+  pollBulk();
+}
+async function pollBulk() {
+  const box = $('#bulk-status'); if (!box) return;
+  let st; try { st = await api('/api/admin/bulk-email/status'); } catch { return; }
+  if (!st || !st.id) { box.innerHTML = ''; return; }
+  const t = S.templates.find(x => x.key === st.key);
+  const doneTxt = st.done ? (st.stopped ? 'Stopped' : st.error ? 'Stopped with errors' : 'Finished') : 'Sending…';
+  box.innerHTML = `<div class="card"><div class="row"><div class="grow"><b>Bulk email · ${esc(t ? (t.subject || st.key) : st.key)}</b>
+      <div class="small muted">${doneTxt} · ${n(st.sent)} sent${st.failed ? ` · ${n(st.failed)} failed` : ''} of ${n(st.total)}</div>
+      ${st.error ? `<div class="small" style="color:#b91c1c">${esc(st.error)}</div>` : ''}</div>
+      ${!st.done ? '<button class="btn small" id="bulk-stop">Stop</button>' : ''}</div>
+    <div class="bar" style="margin-top:8px"><i style="width:${pct(st.sent + st.failed, st.total)}%"></i></div></div>`;
+  const stop = $('#bulk-stop');
+  if (stop) stop.onclick = async () => { if (confirm('Stop sending? Emails already sent stay sent.')) { await api('/api/admin/bulk-email/stop', { method: 'POST' }); pollBulk(); } };
+  if (!st.done && location.hash === '#/admin/references') setTimeout(pollBulk, 2000);
+}
+async function openBulkMail(refs) {
+  const tpls = S.templates.filter(t => t.key.endsWith('_email') && t.lang === 'en');
+  const label = { reminder_email: 'Email reminder', thankyou_email: 'Thank-you email', gratitude_email: 'Heartfelt thanks for support' };
+  const card = modal(`<h2 style="margin-top:0">Email ${refs.length} reference list${refs.length === 1 ? '' : 's'}</h2>
+    <p class="small muted" style="margin-top:-6px">${esc(refs.slice(0, 8).join(', '))}${refs.length > 8 ? ` and ${refs.length - 8} more` : ''}</p>
+    <label class="field"><span>1. Choose a template</span><select id="bm-tpl"><option value="">— Select template —</option>
+      ${tpls.map(t => `<option value="${t.key}">${esc(label[t.key] || t.key)} — ${esc(t.subject || '')}</option>`).join('')}</select></label>
+    <label class="row small" style="gap:6px;margin:6px 0"><input type="checkbox" id="bm-skip" checked> Skip people who already got this template</label>
+    <div id="bm-prev" class="small muted">Choose a template to see who will get it.</div>
+    <div class="row" style="margin-top:12px;justify-content:flex-end"><button class="btn small" data-close>Cancel</button><button class="btn small primary" id="bm-send" disabled>Send</button></div>`);
+  const q = sel => card.querySelector(sel);
+  let last = null;
+  const preview = async () => {
+    const key = q('#bm-tpl').value; const send = q('#bm-send'); send.disabled = true; last = null;
+    if (!key) { q('#bm-prev').innerHTML = 'Choose a template to see who will get it.'; return; }
+    q('#bm-prev').innerHTML = 'Counting…';
+    try {
+      const p = await api('/api/admin/bulk-email/preview', { method: 'POST', body: { refs, key, skipSent: q('#bm-skip').checked } });
+      last = { key, p };
+      const skipped = [[p.noEmail, 'no or invalid email'], [p.optedOut, 'opted out'], [p.dupes, 'duplicate email'], [p.alreadySent, 'already got this template']]
+        .filter(x => x[0]).map(x => `${n(x[0])} ${x[1]}`).join(' · ');
+      q('#bm-prev').innerHTML = `<div class="card" style="margin:6px 0;padding:10px"><b>${n(p.recipients)} will get this email</b> <span class="muted">of ${n(p.members)} members</span>
+          ${skipped ? `<div class="muted">Not sent: ${skipped}</div>` : ''}
+          ${!p.mailEnabled ? '<div style="color:#b91c1c">Email sending is not set up on the server.</div>' : ''}
+          ${p.running ? '<div style="color:#b91c1c">Another bulk email is still sending. Wait for it to finish.</div>' : ''}</div>
+        <div class="muted">2. Check the email${p.sample.to ? ' (as it will look for ' + esc(p.sample.to) + ')' : ''}:</div>
+        <div class="card" style="margin:6px 0;padding:10px;max-height:220px;overflow:auto;white-space:pre-wrap;color:#111"><b>${esc(p.sample.subject)}</b>
+
+${esc(p.sample.body)}</div>`;
+      send.disabled = !(p.recipients && p.mailEnabled && !p.running);
+      send.textContent = p.recipients ? `Send to ${n(p.recipients)}` : 'Send';
+    } catch (e) { q('#bm-prev').innerHTML = `<span style="color:#b91c1c">${esc(e.message)}</span>`; }
+  };
+  q('#bm-tpl').onchange = preview; q('#bm-skip').onchange = preview;
+  q('#bm-send').onclick = async () => {
+    if (!last) return;
+    if (!confirm(`Send "${last.p.sample.subject}" to ${last.p.recipients} people now? This cannot be undone.`)) return;
+    try {
+      await api('/api/admin/bulk-email', { method: 'POST', body: { refs, key: last.key, skipSent: q('#bm-skip').checked } });
+      closeModal(); toast('Sending started.'); pollBulk();
+    } catch (e) { toast(e.message); }
+  };
 }
 
 async function renderAdminMember(idParam) {

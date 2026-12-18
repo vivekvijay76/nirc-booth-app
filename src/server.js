@@ -642,6 +642,91 @@ admin.get('/references', (req, res) => {
   res.json({ rows, totals });
 });
 
+// ---------- Bulk email to the members of chosen references (super admin) ----------
+// Sends one email per address (duplicates removed), slowly, in the background; progress is polled.
+const BULK_GAP_MS = Number(process.env.BULK_EMAIL_GAP_MS || 600);
+let bulkJob = null;
+function bulkRecipients(refs, key, skipSent) {
+  const rows = db.prepare(`SELECT m.id, m.name, LOWER(TRIM(m.email)) AS email, m.opted_out, b.name AS booth, b.address AS booth_address, ${pollDay('b')} AS poll_day,
+      EXISTS (SELECT 1 FROM email_sends s WHERE s.template_key = @key AND s.ok = 1 AND s.email = LOWER(TRIM(m.email))) AS sent
+    FROM members m LEFT JOIN booths b ON b.id = m.booth_id
+    WHERE EXISTS (SELECT 1 FROM json_each(@refs) j WHERE m.ref1 = j.value COLLATE NOCASE OR m.ref2 = j.value COLLATE NOCASE OR m.ref3 = j.value COLLATE NOCASE)
+    ORDER BY m.name COLLATE NOCASE`).all({ refs: JSON.stringify(refs), key });
+  const seen = new Set(); const out = []; let noEmail = 0, optedOut = 0, dupes = 0, alreadySent = 0;
+  for (const r of rows) {
+    if (!r.email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(r.email)) { noEmail++; continue; }
+    if (r.opted_out) { optedOut++; continue; }
+    if (seen.has(r.email)) { dupes++; continue; }
+    seen.add(r.email);
+    if (r.sent && skipSent) { alreadySent++; continue; }
+    out.push(r);
+  }
+  return { members: rows.length, noEmail, optedOut, dupes, alreadySent, list: out };
+}
+function bulkInput(req, res) {
+  if (req.user.role !== 'super_admin') { bad(res, 'Only the super admin can send bulk email.', 403); return null; }
+  const b = req.body || {};
+  const refs = (Array.isArray(b.refs) ? b.refs : []).map(r => String(r || '').trim()).filter(Boolean).slice(0, 500);
+  if (!refs.length) { bad(res, 'Select at least one reference.'); return null; }
+  const t = db.prepare("SELECT key, subject, body FROM templates WHERE key = ? AND lang = 'en'").get(String(b.key || ''));
+  if (!t || !t.key.endsWith('_email')) { bad(res, 'Choose an email template.'); return null; }
+  return { refs, t, skipSent: b.skipSent !== false };
+}
+const bulkStatus = () => bulkJob && { id: bulkJob.id, key: bulkJob.key, total: bulkJob.total, sent: bulkJob.sent, failed: bulkJob.failed,
+  done: bulkJob.done, stopped: bulkJob.stopped, error: bulkJob.error, started_at: bulkJob.started_at };
+
+admin.post('/bulk-email/preview', (req, res) => {
+  const inp = bulkInput(req, res); if (!inp) return;
+  const r = bulkRecipients(inp.refs, inp.t.key, inp.skipSent);
+  const s = r.list[0] || { name: 'Member name' };
+  const vars = { name: s.name, booth: s.booth || '', booth_address: s.booth_address || '', sender: req.user.name, poll_date: POLL_DATE_TEXT[s.poll_day] || '' };
+  res.json({ members: r.members, noEmail: r.noEmail, optedOut: r.optedOut, dupes: r.dupes, alreadySent: r.alreadySent, recipients: r.list.length,
+    mailEnabled: mailEnabled(), running: !!(bulkJob && !bulkJob.done), sample: { to: s.email || '', subject: renderTemplate(inp.t.subject, vars), body: renderTemplate(inp.t.body, vars) } });
+});
+
+admin.post('/bulk-email', (req, res) => {
+  const inp = bulkInput(req, res); if (!inp) return;
+  if (!mailEnabled()) return bad(res, 'Email sending is not set up on the server.');
+  if (bulkJob && !bulkJob.done) return bad(res, 'A bulk email is already being sent. Wait for it to finish.');
+  const { list } = bulkRecipients(inp.refs, inp.t.key, inp.skipSent);
+  if (!list.length) return bad(res, 'Nobody left to send to.');
+  const job = bulkJob = { id: crypto.randomUUID(), key: inp.t.key, total: list.length, sent: 0, failed: 0, done: false, stopped: false, error: null, started_at: new Date().toISOString() };
+  audit(req.user.id, 'bulk_email_start', { key: inp.t.key, refs: inp.refs, total: list.length });
+  const sender = req.user.name, userId = req.user.id, t = inp.t;
+  const logSend = db.prepare('INSERT INTO email_sends (member_id, email, template_key, user_id, ok, error) VALUES (?,?,?,?,?,?)');
+  const logContact = db.prepare("INSERT INTO contact_log (member_id, user_id, channel, purpose) VALUES (?,?,'email',?)");
+  const purpose = /thank|gratitude/.test(t.key) ? 'thankyou' : 'reminder';
+  (async () => {
+    let streak = 0;
+    for (const m of list) {
+      if (job.stopped) break;
+      const vars = { name: m.name, booth: m.booth || '', booth_address: m.booth_address || '', sender, poll_date: POLL_DATE_TEXT[m.poll_day] || '' };
+      try {
+        await sendMail({ to: m.email, subject: renderTemplate(t.subject, vars), text: renderTemplate(t.body, vars) });
+        logSend.run(m.id, m.email, t.key, userId, 1, null); logContact.run(m.id, userId, purpose);
+        job.sent++; streak = 0;
+      } catch (e) {
+        job.failed++; streak++;
+        logSend.run(m.id, m.email, t.key, userId, 0, String(e.message || e).slice(0, 300));
+        logger.warn({ err: e, memberId: m.id }, 'bulk email failed');
+        if (streak >= 10) { job.error = 'Stopped after 10 failures in a row: ' + String(e.message || e).slice(0, 200); break; }
+      }
+      await new Promise(r => setTimeout(r, BULK_GAP_MS));
+    }
+    job.done = true;
+    audit(userId, 'bulk_email_end', { key: t.key, sent: job.sent, failed: job.failed, stopped: job.stopped, error: job.error });
+    logger.info({ key: t.key, sent: job.sent, failed: job.failed }, 'bulk email finished');
+  })().catch(e => { job.done = true; job.error = 'Stopped: ' + e.message; logger.error({ err: e }, 'bulk email crashed'); });
+  res.json(bulkStatus());
+});
+
+admin.get('/bulk-email/status', (req, res) => res.json(bulkStatus() || {}));
+admin.post('/bulk-email/stop', (req, res) => {
+  if (req.user.role !== 'super_admin') return bad(res, 'Only the super admin can send bulk email.', 403);
+  if (bulkJob && !bulkJob.done) { bulkJob.stopped = true; audit(req.user.id, 'bulk_email_stop'); }
+  res.json(bulkStatus() || {});
+});
+
 admin.get('/dashboard', (req, res) => {
   const one = sql => db.prepare(sql).get();
   const headline = one(`SELECT
