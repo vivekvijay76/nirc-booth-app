@@ -62,7 +62,10 @@ async function main() {
       confirmed_by = NULL, confirmed_at = datetime('now'), vote_source = 'official', updated_at = datetime('now')
     WHERE id = ? AND vote_status = 'Not voted'`);
   let done = 0;
+  // Remember who is on the official list (1) or not (0), to find members marked Voted but not on it.
+  const flag = db.prepare('UPDATE members SET official_list = ? WHERE id = ?');
   db.transaction(() => {
+    for (const m of members) flag.run(listed.has(normMembershipNo(m.membership_no)) ? 1 : 0, m.id);
     for (const m of toMark) {
       const mode = m.booth_kind === 'evoting' ? 'evoting' : m.booth_kind === 'booth' ? 'registered' : null;
       done += upd.run(mode, mode ? m.booth_id : null, m.id).changes;

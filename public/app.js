@@ -702,6 +702,7 @@ async function renderDash() {
         <div class="kpi accent"><b>${pct(h.referenced_voted, h.referenced)}%</b><span>Turnout · ${n(h.referenced_voted)} of ${n(h.referenced)} referenced</span></div>
         <a class="kpi" href="#/admin/members?group=referenced&vote=&support=Wrong%20number" title="Open these members"><b>${n(h.wrong_number)}</b><span>Wrong number · ${n(h.wrong_number_all)} among all voters</span></a>
       </div>
+      ${d.unlisted ? `<a class="notice" style="display:block;margin-top:10px;color:inherit;text-decoration:none" href="#/admin/members?group=&vote=unlisted"><b>${d.unlisted}</b> member(s) are marked Voted but are not on the official ICSI list of voters. Tap to check them.</a>` : ''}
       ${d.mismatches ? `<div class="notice" style="margin-top:10px">${d.mismatches} member(s) have conflicting preference confirmations. Open them from Members to check.</div>` : ''}
 
       ${pollDayCards(d.pollDays)}
@@ -809,7 +810,7 @@ async function renderAdminMembers() {
       <input type="search" id="q" placeholder="Search name, membership no, mobile, city, reference" value="${esc(AM.q)}" style="grid-column:1/-1">
       <select id="booth"><option value="">${isAdmin ? 'All booths' : 'All my booths'}</option>${booths.map(b => `<option value="${b.id}">${esc(b.name)}</option>`).join('')}</select>
       <select id="support"><option value="">Any support</option><option>Committed</option><option>Leaning</option><option>Unknown</option><option>Not with us</option><option>Wrong number</option></select>
-      <select id="vote"><option value="">Voted or not</option><option value="pending">Not voted</option><option value="voted">Voted</option></select>
+      <select id="vote"><option value="">Voted or not</option><option value="pending">Not voted</option><option value="voted">Voted</option><option value="unlisted">Voted · not on official list</option></select>
       <select id="polldate" style="grid-column:1/-1">${POLL_OPTS}</select>
       <select id="ref" style="grid-column:1/-1"><option value="">Any reference</option>
         <optgroup label="${isAdmin ? 'Reference (from member list)' : 'My reference lists'}">${refs.rows.map(r => `<option value="n:${esc(r.name)}">${esc(r.name)}${r.members != null ? ` (${r.members})` : ''}</option>`).join('')}</optgroup>

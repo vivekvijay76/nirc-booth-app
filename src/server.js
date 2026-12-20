@@ -175,6 +175,7 @@ app.get('/api/members', auth.requireAuth, (req, res) => {
   }
   if (req.query.vote === 'pending') where.push("m.vote_status = 'Not voted'");
   if (req.query.vote === 'voted') where.push("m.vote_status = 'Voted'");
+  if (req.query.vote === 'unlisted') where.push("m.vote_status = 'Voted' AND m.official_list = 0");
   if (req.query.support) { params.support = req.query.support; where.push('m.support_status = @support'); }
   if (req.query.booth_id) { params.booth = Number(req.query.booth_id); where.push('m.booth_id = @booth'); }
   // Name range by first letter, e.g. A to F (either end may be left open).
@@ -778,6 +779,7 @@ admin.get('/dashboard', (req, res) => {
       SUM(m.preference = 1) AS first_pref
     FROM users u JOIN (${REF_PAIRS}) p ON p.user_id = u.id JOIN members m ON m.id = p.member_id AND ${HAS_REF}
     GROUP BY u.id ORDER BY voted DESC, tagged DESC`).all();
+  const unlisted = one(`SELECT COUNT(*) AS n FROM members WHERE vote_status = 'Voted' AND official_list = 0`).n;
   const mismatches = one(`SELECT COUNT(DISTINCT c.member_id) AS n FROM confirmations c JOIN members m ON m.id = c.member_id
     WHERE c.undone = 0 AND c.is_primary = 0 AND c.preference IS NOT NULL AND m.preference IS NOT NULL AND c.preference != m.preference`).n;
   const recent = db.prepare(`SELECT c.created_at, c.is_primary, c.voted_mode, c.preference, m.id AS member_id, m.name AS member, u.name AS by_name, b.name AS booth
@@ -830,7 +832,7 @@ admin.get('/dashboard', (req, res) => {
       SUM(m.vote_status = 'Voted' AND (m.preference = 0 OR (m.preference IS NULL AND COALESCE(m.vote_source, '') != 'official'))) AS undisclosed,
       SUM(m.vote_status = 'Voted' AND m.preference IS NULL AND m.vote_source = 'official') AS official
     FROM members m GROUP BY 1`).all();
-  res.json({ headline, prefs, pollDays, booths, boothTeam, leaderboard, mismatches, recent, cities, evoting, favour, at: new Date().toISOString() });
+  res.json({ headline, prefs, pollDays, booths, boothTeam, leaderboard, mismatches, recent, cities, evoting, favour, unlisted, at: new Date().toISOString() });
 });
 
 admin.get('/events', (req, res) => {
