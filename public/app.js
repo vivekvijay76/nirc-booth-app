@@ -338,6 +338,7 @@ function memberCard(m) {
       <div class="meta">${esc(m.membership_no)}${m.city ? ' · ' + esc(m.city) : ''}</div>
       <div class="meta">${esc(m.booth_name || 'No booth')}${m.booth_address ? ' — ' + esc(m.booth_address) : ''}</div>
       ${m.reference_names ? `<div class="meta">Ref: ${esc(m.reference_names)}</div>` : ''}
+      ${m.evoting_group ? `<div class="meta">E-voting group: ${esc(m.evoting_group)}</div>` : ''}
       <div>${statusPills(m)}</div>
     </div></div>
     ${m.vote_status !== 'Voted' ? contactButtons(m) + `<div class="quick">${markVotedButton(m)}</div>` : (m.email ? `<div class="quick">${thanksMailButton(m)}</div>` : '')}
@@ -533,6 +534,33 @@ function pageBar(key, total) {
   return { from, to, bar };
 }
 // City-wise totals of all voters on the list, with a filter and a Total row.
+// E-voting outreach: groups of e-voting members (not reference lists), with what they voted.
+function evotingSection(d) {
+  const rows = d.evoting || [];
+  if (!rows.length) return '';
+  const groups = rows.filter(r => !r.grp.startsWith('~'));
+  const other = k => rows.find(r => r.grp === k) || {};
+  const sum = (list, k) => list.reduce((s, r) => s + n(r[k]), 0);
+  const tot = list => ({ members: sum(list, 'members'), voted: sum(list, 'voted'), p1: sum(list, 'p1'), p2: sum(list, 'p2'), p35: sum(list, 'p35'), undisclosed: sum(list, 'undisclosed') });
+  const G = tot(groups), A = tot(rows), R = other('~ref'), N = other('~none');
+  const fmt = v => n(v).toLocaleString('en-IN');
+  const tr = (name, r, link, bold) => `<tr${link ? ` class="click" data-eg="${esc(link)}"` : ''}${bold ? ' style="border-top:2px solid #d1d5db;background:#f9fafb"' : ''}>
+    <td>${bold ? '<b>' + esc(name) + '</b>' : esc(name)}</td><td class="num">${fmt(r.members)}</td><td class="num"><b>${fmt(r.voted)}</b></td>
+    <td class="num"><b>${fmt(r.p1)}</b></td><td class="num">${fmt(r.p2)}</td><td class="num">${fmt(r.p35)}</td><td class="num">${fmt(r.undisclosed)}</td>
+    <td style="width:110px"><div class="bar"><i style="width:${pct(r.voted, r.members)}%"></i></div><div class="small muted">${pct(r.voted, r.members)}%</div></td></tr>`;
+  return `<h2>E-voting outreach <span class="small muted">· e-voting groups, not reference lists</span></h2>
+    <div class="kpis">
+      <div class="kpi accent"><b>${fmt(G.voted)}</b><span>Voted · of ${fmt(G.members)} in the groups</span></div>
+      <div class="kpi"><b>${fmt(G.p1)}</b><span>1st preference to Suman</span></div>
+      <div class="kpi"><b>${fmt(G.p2)}</b><span>2nd preference</span></div>
+      <div class="kpi"><b>${fmt(G.undisclosed)}</b><span>Voted · not disclosed</span></div>
+    </div>
+    ${groups.length ? `<div class="card scroll"><table class="t"><thead><tr><th>Group</th><th class="num">Members</th><th class="num">Voted</th><th class="num">1st pref</th><th class="num">2nd pref</th><th class="num">3rd–5th</th><th class="num">Not disclosed</th><th>Turnout</th></tr></thead>
+      <tbody>${groups.map(r => tr(r.grp, r, r.grp)).join('')}</tbody>
+      <tfoot>${tr('Total · e-voting groups', G, '*', true)}</tfoot></table></div>` : ''}
+    <p class="small muted" style="margin-top:-4px">Other e-voting members: ${fmt(R.members)} in reference lists (${fmt(R.voted)} voted, ${fmt(R.p1)} 1st pref) · ${fmt(N.members)} with no reference (${fmt(N.voted)} voted).
+      All e-voting: ${fmt(A.members)} members, ${fmt(A.voted)} voted, ${fmt(A.p1)} 1st pref.</p>`;
+}
 function citiesSection(d) {
   const all = d.cities || [];
   const f = BV.cityFilter.trim().toLowerCase();
@@ -650,6 +678,8 @@ async function renderDash() {
 
       <div id="booths-sec">${boothsSection(d)}</div>
 
+      <div id="evoting-sec">${evotingSection(d)}</div>
+
       <div id="cities-sec">${citiesSection(d)}</div>
 
       <h2>Reference leaderboard <span class="small muted">· referenced voters</span></h2>
@@ -684,6 +714,7 @@ async function renderDash() {
       };
     };
     wireCities();
+    $$('#evoting-sec tr[data-eg]').forEach(tr => { tr.onclick = () => { location.hash = '#/admin/members?egroup=' + encodeURIComponent(tr.dataset.eg); }; });
   };
   await draw();
   if (!S.es) {
@@ -712,13 +743,14 @@ async function renderAdminMembers() {
   if (qs.booth !== undefined) { AM.booth = qs.booth; AM.offset = 0; }
   if (qs.ref !== undefined) { AM.ref = qs.ref; AM.offset = 0; }
   if (qs.refname !== undefined) { AM.ref = 'n:' + qs.refname; AM.group = 'referenced'; AM.offset = 0; }
+  if (qs.egroup !== undefined) { AM.ref = 'g:' + qs.egroup; AM.group = ''; AM.offset = 0; }
   // Filters passed in a link apply once; clear them from the address so Back / refresh keep the user's own choice.
   if (location.hash.includes('?')) history.replaceState(null, '', '#/admin/members');
   // Team logins see only their own voters: their booths and their reference lists.
   const isAdmin = S.me.isAdmin;
   const [allBooths, users, refs] = isAdmin
     ? await Promise.all([loadBooths(true), loadUsers(), api('/api/admin/references')])
-    : [await loadBooths(true), [], { rows: (S.me.refNames || []).map(name => ({ name })), totals: null }];
+    : [await loadBooths(true), [], { rows: (S.me.refNames || []).map(name => ({ name })), totals: null, groups: [] }];
   const myBoothIds = new Set(S.me.booths.map(b => b.id));
   const booths = isAdmin ? allBooths : allBooths.filter(b => myBoothIds.has(b.id));
   if (!isAdmin) {
@@ -742,6 +774,7 @@ async function renderAdminMembers() {
       <select id="polldate" style="grid-column:1/-1">${POLL_OPTS}</select>
       <select id="ref" style="grid-column:1/-1"><option value="">Any reference</option>
         <optgroup label="${isAdmin ? 'Reference (from member list)' : 'My reference lists'}">${refs.rows.map(r => `<option value="n:${esc(r.name)}">${esc(r.name)}${r.members != null ? ` (${r.members})` : ''}</option>`).join('')}</optgroup>
+        ${(refs.groups || []).length ? `<optgroup label="E-voting groups (not references)"><option value="g:*">Any e-voting group</option>${refs.groups.map(g => `<option value="g:${esc(g.name)}">${esc(g.name)} (${g.members})</option>`).join('')}</optgroup>` : ''}
         ${users.some(u => u.ref_count) ? `<optgroup label="Team member follow-up">${users.filter(u => u.ref_count).sort((a, b) => a.name.trim().localeCompare(b.name.trim(), 'en', { sensitivity: 'base' })).map(u => `<option value="u:${u.id}">${esc(u.name)} (${u.ref_count})</option>`).join('')}</optgroup>` : ''}</select>
       ${nameRangeRow(AM)}
     </div>
@@ -750,11 +783,12 @@ async function renderAdminMembers() {
     <div class="pager" id="pager"></div>`;
   const drawGroups = () => $$('#groups .tab').forEach(t => t.classList.toggle('on', t.dataset.g === AM.group));
   drawGroups();
-  $$('#groups .tab').forEach(t => { t.onclick = () => { AM.group = t.dataset.g; if (AM.group === 'others') { AM.ref = ''; $('#ref').value = ''; } AM.offset = 0; drawGroups(); load(); }; });
+  $$('#groups .tab').forEach(t => { t.onclick = () => { AM.group = t.dataset.g; if (AM.group === 'others' && !AM.ref.startsWith('g:')) { AM.ref = ''; $('#ref').value = ''; } AM.offset = 0; drawGroups(); load(); }; });
   $('#booth').value = AM.booth; $('#support').value = AM.support; $('#vote').value = AM.vote; $('#ref').value = AM.ref; $('#polldate').value = AM.polldate;
   ['booth', 'support', 'vote', 'ref', 'polldate'].forEach(k => { $('#' + k).onchange = e => {
     AM[k] = e.target.value; AM.offset = 0;
-    if (k === 'ref' && AM.ref && AM.group === 'others') { AM.group = 'referenced'; drawGroups(); }
+    if (k === 'ref' && AM.ref.startsWith('g:') && AM.group === 'referenced') { AM.group = ''; drawGroups(); }
+    else if (k === 'ref' && AM.ref && !AM.ref.startsWith('g:') && AM.group === 'others') { AM.group = 'referenced'; drawGroups(); }
     load(); }; });
   wireNameRange(AM, () => load());
   let t;
@@ -764,13 +798,14 @@ async function renderAdminMembers() {
       name_from: AM.nameFrom, name_to: AM.nameTo });
     if (AM.ref.startsWith('n:')) p.set('ref_name', AM.ref.slice(2));
     if (AM.ref.startsWith('u:')) p.set('ref_user', AM.ref.slice(2));
+    if (AM.ref.startsWith('g:')) p.set('egroup', AM.ref.slice(2));
     const d = await api('/api/members?' + p);
     const dayTxt = { '17-18': ' · Polling booths (17 or 18 Dec)', evoting: ' · E-voting' }[AM.polldate] || '';
     $('#summary').textContent = `${d.total} member${d.total === 1 ? '' : 's'}${AM.group === 'others' ? ' · Others (no named reference)' : ''}${dayTxt}${nameRangeTxt(AM)}`;
     $('#rows').innerHTML = d.rows.map(m => `<tr class="click" data-id="${m.id}"><td>${photo(m)}</td>
       <td><b>${esc(m.name)}</b><div class="small muted">${esc(m.membership_no)} · ${esc(m.mobile || '')}</div></td>
       <td class="small">${esc(m.booth_name || '—')}</td>
-      <td class="small">${refList(m).map(r => `<span class="pill ref">${esc(r)}</span>`).join('') || '<span class="muted">Others</span>'}${m.reference_names ? `<div class="muted">Team: ${esc(m.reference_names)}</div>` : ''}</td>
+      <td class="small">${refList(m).map(r => `<span class="pill ref">${esc(r)}</span>`).join('') || (m.evoting_group ? '' : '<span class="muted">Others</span>')}${m.evoting_group ? `<div class="muted">E-voting group: ${esc(m.evoting_group)}</div>` : ''}${m.reference_names ? `<div class="muted">Team: ${esc(m.reference_names)}</div>` : ''}</td>
       <td>${statusPills(m)}${m.vote_status === 'Voted' ? '' : `<div style="margin-top:6px">${markVotedButton(m)}</div>`}</td></tr>`).join('')
       || '<tr><td colspan="5" class="muted">No members match.</td></tr>';
     $$('#rows tr[data-id]').forEach(tr => { tr.onclick = () => { location.hash = `#/m/${tr.dataset.id}`; }; });
@@ -898,7 +933,7 @@ async function renderAdminMember(idParam) {
       <div class="grid2">${f('membership_no', 'Membership No.')}${f('name', 'Name')}${f('category', 'ACS/FCS')}${f('member_no', 'Member No.')}
         ${f('email', 'Email', 'email')}${f('mobile', 'Mobile No.', 'tel')}${f('in_practice', 'In Practice')}${f('photo_url', 'Photo URL', 'text')}
         ${f('city', 'City')}${f('state', 'State')}${f('pincode', 'PIN')}</div>
-      <div class="grid2">${f('ref1', 'Reference 1')}${f('ref2', 'Reference 2')}${f('ref3', 'Reference 3')}</div>
+      <div class="grid2">${f('ref1', 'Reference 1')}${f('ref2', 'Reference 2')}${f('ref3', 'Reference 3')}${f('evoting_group', 'E-voting group')}</div>
       <p class="small muted" style="margin-top:-4px">Leave the references empty for "Others" (general list).</p>
       <label class="field"><span>Designation / Organisation / Address</span><textarea name="designation" style="min-height:60px">${esc(m.designation || '')}</textarea></label>
       <label class="field"><span>Polling booth / e-voting group</span><select name="booth_id"><option value="">— None —</option>

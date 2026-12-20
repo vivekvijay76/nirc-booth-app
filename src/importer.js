@@ -1,7 +1,7 @@
 'use strict';
 const ExcelJS = require('exceljs');
 const { parse } = require('csv-parse/sync');
-const { db } = require('./db');
+const { db, EVOTING_GROUPS, isEvotingGroup } = require('./db');
 
 // Header names are matched loosely: lower case, letters and digits only.
 const norm = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -180,14 +180,14 @@ function importMembers(rows) {
   const seen = new Set();
   const sel = db.prepare('SELECT id FROM members WHERE membership_no = ?');
   const ins = db.prepare(`INSERT INTO members (membership_no, name, email, mobile, city, state, pincode, booth_id, photo_url, support_status,
-      category, member_no, in_practice, designation, ref1, ref2, ref3)
+      category, member_no, in_practice, designation, ref1, ref2, ref3, evoting_group)
     VALUES (@membership_no,@name,@email,@mobile,@city,@state,@pincode,@booth_id,@photo_url,@support_status,
-      @category,@member_no,@in_practice,@designation,@ref1,@ref2,@ref3)`);
+      @category,@member_no,@in_practice,@designation,@ref1,@ref2,@ref3,@evoting_group)`);
   const hasRefCols = col.ref1 || col.ref2 || col.ref3 || col.references ? 1 : 0;
   const upd = db.prepare(`UPDATE members SET name=@name, email=@email, mobile=@mobile, city=@city, state=@state, pincode=@pincode,
     category=@category, member_no=@member_no, in_practice=@in_practice, designation=@designation,
     ref1=CASE WHEN @hasRefCols THEN @ref1 ELSE ref1 END, ref2=CASE WHEN @hasRefCols THEN @ref2 ELSE ref2 END,
-    ref3=CASE WHEN @hasRefCols THEN @ref3 ELSE ref3 END,
+    ref3=CASE WHEN @hasRefCols THEN @ref3 ELSE ref3 END, evoting_group=CASE WHEN @hasRefCols THEN @evoting_group ELSE evoting_group END,
     booth_id=@booth_id, photo_url=@photo_url, support_status=COALESCE(@support_status_upd, support_status), updated_at=datetime('now') WHERE id=@id`);
   const addRef = db.prepare('INSERT OR IGNORE INTO member_references (member_id, user_id) VALUES (?,?)');
   const g = (r, f) => (col[f] ? String(r[col[f]] || '').trim() : '');
@@ -224,7 +224,11 @@ function importMembers(rows) {
         ...(() => {
           const named = [...new Set(['ref1', 'ref2', 'ref3', 'references']
             .flatMap(f => g(r, f).split(/[,;]/)).map(cleanRef).filter(Boolean))];
-          return { ref1: named[0] || null, ref2: named[1] || null, ref3: named.slice(2).join(', ') || null, hasRefCols };
+          // E-voting outreach groups (Sonipat, Remote E-Voting, …) are not references: keep them apart.
+          const grp = named.find(isEvotingGroup);
+          const real = named.filter(x => !isEvotingGroup(x));
+          return { ref1: real[0] || null, ref2: real[1] || null, ref3: real.slice(2).join(', ') || null,
+            evoting_group: grp ? EVOTING_GROUPS.find(x => x.toLowerCase() === grp.trim().toLowerCase()) : null, hasRefCols };
         })(),
         support_status: status || 'Unknown', support_status_upd: status,
       };
@@ -235,7 +239,7 @@ function importMembers(rows) {
       const refs = ['ref1', 'ref2', 'ref3', 'references'].map(f => g(r, f)).filter(Boolean).join(',');
       if (refs) {
         for (const ref of refs.split(/[,;/]/)) {
-          if (!cleanRef(ref)) continue;
+          if (!cleanRef(ref) || isEvotingGroup(ref)) continue;
           const u = findUserByRef(ref);
           if (u) { stats.refsAdded += addRef.run(memberId, u.id).changes; }
           else if (ref.trim() && !stats.unknownRefs.includes(ref.trim())) stats.unknownRefs.push(ref.trim());

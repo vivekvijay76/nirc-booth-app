@@ -6,7 +6,7 @@ const crypto = require('crypto');
 const express = require('express');
 const helmet = require('helmet');
 const multer = require('multer');
-const { db, audit, getSetting, setSetting, DATA_DIR, HAS_REF, hasRef, myRefs, REF_PAIRS, pollDay, POLL_DATE_TEXT } = require('./db');
+const { db, audit, getSetting, setSetting, EVOTING_GROUPS, isEvotingGroup, DATA_DIR, HAS_REF, hasRef, myRefs, REF_PAIRS, pollDay, POLL_DATE_TEXT } = require('./db');
 const auth = require('./auth');
 const importer = require('./importer');
 const { sendMail, mailEnabled } = require('./mail');
@@ -68,7 +68,7 @@ function canAccess(user, memberId) {
 }
 
 const MEMBER_SELECT = `
-  SELECT m.id, m.ref1, m.ref2, m.ref3, m.membership_no, m.category, m.member_no, m.in_practice, m.designation, m.name, m.email, m.mobile, m.city, m.state, m.pincode,
+  SELECT m.id, m.ref1, m.ref2, m.ref3, m.evoting_group, m.membership_no, m.category, m.member_no, m.in_practice, m.designation, m.name, m.email, m.mobile, m.city, m.state, m.pincode,
     m.booth_id, ${pollDay('b')} AS poll_day, b.name AS booth_name, b.address AS booth_address, b.kind AS booth_kind, b.region AS booth_region,
     m.photo_url IS NOT NULL AND m.photo_url != '' AS has_photo,
     m.support_status, m.vote_status, m.voted_mode, m.voted_booth_id, vb.name AS voted_booth_name,
@@ -165,6 +165,10 @@ app.get('/api/members', auth.requireAuth, (req, res) => {
   }
   if (req.query.refgroup === 'referenced') where.push(HAS_REF);
   if (req.query.refgroup === 'others') where.push(`NOT ${HAS_REF}`);
+  if (req.query.egroup) {
+    if (req.query.egroup === '*') where.push("COALESCE(m.evoting_group, '') != ''");
+    else { params.eg = String(req.query.egroup).trim(); where.push('m.evoting_group = @eg COLLATE NOCASE'); }
+  }
   if (req.query.ref_name) {
     params.rn = String(req.query.ref_name).trim();
     where.push('(TRIM(m.ref1) = @rn COLLATE NOCASE OR TRIM(m.ref2) = @rn COLLATE NOCASE OR TRIM(m.ref3) = @rn COLLATE NOCASE)');
@@ -374,7 +378,7 @@ app.get('/api/templates', auth.requireAuth, (req, res) => {
 const admin = express.Router();
 admin.use(auth.requireAuth, auth.requireAdmin);
 
-const MEMBER_EDITABLE = ['ref1', 'ref2', 'ref3', 'membership_no', 'category', 'member_no', 'in_practice', 'designation', 'name', 'email', 'mobile', 'city', 'state', 'pincode', 'booth_id', 'photo_url', 'support_status', 'opted_out', 'notes'];
+const MEMBER_EDITABLE = ['ref1', 'ref2', 'ref3', 'evoting_group', 'membership_no', 'category', 'member_no', 'in_practice', 'designation', 'name', 'email', 'mobile', 'city', 'state', 'pincode', 'booth_id', 'photo_url', 'support_status', 'opted_out', 'notes'];
 
 function memberPayload(body) {
   const out = {};
@@ -650,7 +654,9 @@ admin.get('/references', (req, res) => {
       SUM(${HAS_REF} AND support_status = 'Committed') AS ref_committed, SUM(${HAS_REF} AND vote_status = 'Voted') AS ref_voted,
       SUM(${HAS_REF} AND preference = 1) AS ref_first_pref
     FROM members m`).get();
-  res.json({ rows, totals });
+  const groups = db.prepare(`SELECT evoting_group AS name, COUNT(*) AS members FROM members WHERE COALESCE(evoting_group, '') != ''
+    GROUP BY evoting_group COLLATE NOCASE ORDER BY evoting_group COLLATE NOCASE`).all();
+  res.json({ rows, totals, groups });
 });
 
 // ---------- Bulk email to the members of chosen references (super admin) ----------
@@ -805,7 +811,17 @@ admin.get('/dashboard', (req, res) => {
       SUM(m.vote_status = 'Voted' AND m.preference = 1) AS first_pref,
       SUM(m.support_status = 'Wrong number') AS wrong_number
     FROM members m GROUP BY 1 ORDER BY total DESC, city`).all();
-  res.json({ headline, prefs, pollDays, booths, boothTeam, leaderboard, mismatches, recent, cities, at: new Date().toISOString() });
+  // E-voting members: outreach groups (not references), members in real reference lists, and the rest.
+  const evoting = db.prepare(`SELECT CASE WHEN COALESCE(m.evoting_group, '') != '' THEN m.evoting_group
+        WHEN ${HAS_REF} THEN '~ref' ELSE '~none' END AS grp,
+      COUNT(*) AS members, SUM(m.vote_status = 'Voted') AS voted,
+      SUM(m.vote_status = 'Voted' AND m.preference = 1) AS p1, SUM(m.vote_status = 'Voted' AND m.preference = 2) AS p2,
+      SUM(m.vote_status = 'Voted' AND m.preference BETWEEN 3 AND 5) AS p35,
+      SUM(m.vote_status = 'Voted' AND COALESCE(m.preference, 0) = 0) AS undisclosed
+    FROM members m LEFT JOIN booths b ON b.id = m.booth_id
+    WHERE b.kind = 'evoting' OR COALESCE(m.evoting_group, '') != ''
+    GROUP BY 1 ORDER BY 1 COLLATE NOCASE`).all();
+  res.json({ headline, prefs, pollDays, booths, boothTeam, leaderboard, mismatches, recent, cities, evoting, at: new Date().toISOString() });
 });
 
 admin.get('/events', (req, res) => {

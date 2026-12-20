@@ -159,7 +159,7 @@ CREATE TABLE IF NOT EXISTS audit_log (
 // Member list extras: ACS/FCS, Member No., In Practice, Designation / Organisation / Address.
 {
   const cols = db.prepare('PRAGMA table_info(members)').all().map(c => c.name);
-  for (const c of ['category', 'member_no', 'in_practice', 'designation', 'ref1', 'ref2', 'ref3']) if (!cols.includes(c)) db.exec(`ALTER TABLE members ADD COLUMN ${c} TEXT`);
+  for (const c of ['category', 'member_no', 'in_practice', 'designation', 'ref1', 'ref2', 'ref3', 'evoting_group']) if (!cols.includes(c)) db.exec(`ALTER TABLE members ADD COLUMN ${c} TEXT`);
 }
 // Support status "Wrong number": SQLite can't change a CHECK rule in place, so rebuild members once
 // (same columns and rows, indexes recreated) with the new value allowed.
@@ -233,9 +233,34 @@ seedTpl.run('gratitude_email', 'en', 'Heartfelt Thanks for Your Support and Trus
 function getSetting(key, dflt) { const r = db.prepare('SELECT value FROM settings WHERE key = ?').get(key); return r ? r.value : dflt; }
 function setSetting(key, value) { db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, String(value)); }
 
+// E-voting outreach groups. These were entered as "references" but are really groups of e-voting members
+// the team followed up. They live in members.evoting_group, not in Reference 1-3, so they don't count as
+// references. Any of these names found in Reference 1-3 (old data, an edit) is moved there at start-up.
+const EVOTING_GROUPS = ['Sonipat', 'Hapur', 'Modinagar', 'Muradnagar', 'Pilkhuwa', 'Remote E-Voting'];
+const isEvotingGroup = name => EVOTING_GROUPS.some(g => g.toLowerCase() === String(name || '').trim().toLowerCase());
+{
+  const list = JSON.stringify(EVOTING_GROUPS);
+  const inG = c => `(SELECT value FROM json_each('${list.replace(/'/g, "''")}') WHERE value = TRIM(${c}) COLLATE NOCASE)`;
+  const moved = db.transaction(() => {
+    let n = 0;
+    for (const c of ['ref1', 'ref2', 'ref3']) {
+      n += db.prepare(`UPDATE members SET evoting_group = COALESCE(evoting_group, ${inG(c)}), ${c} = NULL WHERE ${inG(c)} IS NOT NULL`).run().changes;
+    }
+    if (n) {
+      // Close the gaps so the remaining references stay in Reference 1, 2, 3 order.
+      db.prepare(`UPDATE members SET ref1 = COALESCE(ref1, ref2, ref3),
+          ref2 = CASE WHEN ref1 IS NULL THEN (CASE WHEN ref2 IS NULL THEN NULL ELSE ref3 END) ELSE COALESCE(ref2, ref3) END,
+          ref3 = CASE WHEN ref1 IS NULL OR ref2 IS NULL THEN NULL ELSE ref3 END
+        WHERE (ref1 IS NULL AND (ref2 IS NOT NULL OR ref3 IS NOT NULL)) OR (ref2 IS NULL AND ref3 IS NOT NULL)`).run();
+    }
+    return n;
+  })();
+  if (moved) logger.info({ moved }, 'E-voting group names moved out of Reference 1-3');
+}
+
 function audit(userId, action, detail) {
   db.prepare('INSERT INTO audit_log (user_id, action, detail) VALUES (?,?,?)')
     .run(userId || null, action, detail ? JSON.stringify(detail) : null);
 }
 
-module.exports = { db, audit, getSetting, setSetting, DATA_DIR, HAS_REF, hasRef, myRefs, REF_PAIRS, pollDay, POLL_DATE_TEXT };
+module.exports = { db, audit, getSetting, setSetting, EVOTING_GROUPS, isEvotingGroup, DATA_DIR, HAS_REF, hasRef, myRefs, REF_PAIRS, pollDay, POLL_DATE_TEXT };
