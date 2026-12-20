@@ -690,6 +690,16 @@ async function renderDash() {
     const prefMax = Math.max(1, ...prefRows.map(r => r[1]));
     app.innerHTML = `
       <div class="row"><h1 class="grow">Live dashboard</h1><span class="live ${S.es && S.es.readyState === 1 ? '' : 'off'}" id="live">${S.es && S.es.readyState === 1 ? 'Live' : 'Connecting'}</span></div>
+      ${(() => { const o = d.overall || {}; const fmt = v => n(v).toLocaleString('en-IN');
+        const seats = n(o.seats) || 12, quota = Math.round(n(o.voted) / seats), droop = Math.floor(n(o.voted) / (seats + 1)) + 1;
+        return `<h2 style="margin-top:4px">Overall · NIRC election <span class="small muted">· all ${fmt(o.members)} voters · ${n(o.candidates)} candidates for ${seats} seats</span></h2>
+      <div class="kpis">
+        <div class="kpi accent"><b>${(n(o.members) ? (n(o.voted) * 100 / n(o.members)) : 0).toFixed(1)}%</b><span>Overall voting · ${fmt(o.voted)} of ${fmt(o.members)} voted</span></div>
+        <div class="kpi"><b>${fmt(o.voted)}</b><span>Total votes cast</span></div>
+        <div class="kpi accent"><b>${fmt(quota)}</b><span>Quota · ${fmt(o.voted)} votes ÷ ${seats} seats</span></div>
+        <div class="kpi"><b>${fmt(o.first_pref)}</b><span>1st pref recorded for Suman · ${quota ? Math.round(n(o.first_pref) * 100 / quota) : 0}% of quota</span></div>
+      </div>
+      <p class="small muted" style="margin:-4px 0 12px">Standard single-transferable-vote (Droop) quota would be ${fmt(o.voted)} ÷ ${seats + 1} + 1 = <b>${fmt(droop)}</b>.</p>`; })()}
       <p class="small muted" style="margin:-4px 0 8px">Figures below count referenced voters only ("Others" left out).</p>
       <div class="kpis">
         <div class="kpi accent"><b>${n(h.committed_voted)}</b><span>Committed members voted</span></div>
