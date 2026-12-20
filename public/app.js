@@ -448,7 +448,7 @@ async function renderMember(id) {
         ${m.in_practice ? `<dt>In practice</dt><dd>${esc(m.in_practice)}</dd>` : ''}
         <dt>Reference</dt><dd>${refList(m).length ? refList(m).map(r => `<span class="pill ref">${esc(r)}</span>`).join('') : '<span class="muted">Others (general list)</span>'}</dd>
         ${m.references.length ? `<dt>Team follow-up</dt><dd>${m.references.map(r => `<span class="pill ref">${esc(r.name)}${r.relation ? ' · ' + esc(r.relation) : ''}</span>`).join('')}</dd>` : ''}
-        ${voted ? `<dt>Confirmed</dt><dd>${esc(m.confirmed_by_name || '')} · ${fmtTime(m.confirmed_at)}${m.voted_booth_name && m.voted_mode === 'other' ? ' · at ' + esc(m.voted_booth_name) : ''}</dd>` : ''}
+        ${voted ? `<dt>Confirmed</dt><dd>${esc(m.confirmed_by_name || (m.vote_source === 'official' ? 'Official ICSI voted list' : ''))} · ${fmtTime(m.confirmed_at)}${m.voted_booth_name && m.voted_mode === 'other' ? ' · at ' + esc(m.voted_booth_name) : ''}</dd>` : ''}
       </dl>
     </div>
 
@@ -539,14 +539,16 @@ function favourSection(d) {
   const rows = d.favour || [];
   if (!rows.length) return '';
   const get = k => rows.find(r => r.k === k) || {};
-  const keys = ['members', 'voted', 'p1', 'p2', 'p35', 'undisclosed'];
+  const keys = ['members', 'voted', 'p1', 'p2', 'p35', 'undisclosed', 'official'];
   const add = (...l) => Object.fromEntries(keys.map(k => [k, l.reduce((s, r) => s + n(r[k]), 0)]));
   const R = get('ref'), E = get('egroup'), O = get('other'), NR = add(E, O), ALL = add(R, E, O);
   const fmt = v => n(v).toLocaleString('en-IN');
   const tr = (name, r, link, style = '') => `<tr${link ? ` class="click" data-fav="${esc(link)}"` : ''}${style}>
     <td>${name}</td><td class="num">${fmt(r.members)}</td><td class="num">${fmt(r.voted)}</td>
     <td class="num"><b>${fmt(r.p1)}</b></td><td class="num">${fmt(r.p2)}</td><td class="num">${fmt(r.p35)}</td><td class="num">${fmt(r.undisclosed)}</td>
-    <td class="num"><b>${pct(r.p1, r.voted)}%</b></td></tr>`;
+    <td class="num">${fmt(r.official)}</td><td class="num"><b>${pct(r.p1, r.voted)}%</b></td></tr>`;
+  // Estimate only: referenced members marked Voted from the official list have no preference on record.
+  const X = n(R.official), e1 = Math.round(X * 0.5), e2 = Math.round(X * 0.3), e3 = X - e1 - e2;
   const strong = ' style="border-top:2px solid #d1d5db;background:#f9fafb"';
   return `<h2>Voters in favour of Suman <span class="small muted">· referenced and non-referenced</span></h2>
     <div class="kpis">
@@ -555,13 +557,16 @@ function favourSection(d) {
       <div class="kpi"><b>${fmt(NR.p1)}</b><span>1st pref · non-referenced</span></div>
       <div class="kpi"><b>${fmt(ALL.p2)}</b><span>2nd preference · all voters</span></div>
     </div>
-    <div class="card scroll"><table class="t"><thead><tr><th>Voters</th><th class="num">Members</th><th class="num">Voted</th><th class="num">1st pref</th><th class="num">2nd pref</th><th class="num">3rd–5th</th><th class="num">Not disclosed</th><th class="num">1st pref share</th></tr></thead>
+    <div class="card scroll"><table class="t"><thead><tr><th>Voters</th><th class="num">Members</th><th class="num">Voted</th><th class="num">1st pref</th><th class="num">2nd pref</th><th class="num">3rd–5th</th><th class="num">Not disclosed</th><th class="num">Official list · no pref</th><th class="num">1st pref share</th></tr></thead>
       <tbody>${tr('<b>Referenced</b>', R, 'referenced')}
         ${tr('<b>Non-referenced</b>', NR, 'others', ' style="border-top:1px solid #e5e7eb"')}
         ${tr('<span class="muted">&nbsp;&nbsp;· E-voting groups</span>', E, 'egroup')}
         ${tr('<span class="muted">&nbsp;&nbsp;· Others</span>', O)}</tbody>
       <tfoot>${tr('<b>All voters</b>', ALL, 'all', strong)}</tfoot></table></div>
-    <p class="small muted" style="margin-top:-4px">1st pref share = 1st preference votes out of those who voted.</p>`;
+    <p class="small muted" style="margin-top:-4px">1st pref share = 1st preference votes out of those who voted. "Official list · no pref" = marked Voted from the ICSI list of voters; their preference is not known.</p>
+    ${X ? `<div class="notice" style="margin:8px 0 4px"><b>Estimate, not recorded preferences.</b> ${fmt(X)} referenced members are marked Voted from the official ICSI list with no preference on record.
+      If they split 50% / 30% / 20%: about <b>${fmt(e1)}</b> 1st, <b>${fmt(e2)}</b> 2nd and <b>${fmt(e3)}</b> 3rd preference.
+      Recorded 1st preference from referenced voters: ${fmt(R.p1)}; with the estimate, about <b>${fmt(n(R.p1) + e1)}</b>.</div>` : ''}`;
 }
 // E-voting outreach: groups of e-voting members (not reference lists), with what they voted.
 function evotingSection(d) {
@@ -570,12 +575,12 @@ function evotingSection(d) {
   const groups = rows.filter(r => !r.grp.startsWith('~'));
   const other = k => rows.find(r => r.grp === k) || {};
   const sum = (list, k) => list.reduce((s, r) => s + n(r[k]), 0);
-  const tot = list => ({ members: sum(list, 'members'), voted: sum(list, 'voted'), p1: sum(list, 'p1'), p2: sum(list, 'p2'), p35: sum(list, 'p35'), undisclosed: sum(list, 'undisclosed') });
+  const tot = list => ({ members: sum(list, 'members'), voted: sum(list, 'voted'), p1: sum(list, 'p1'), p2: sum(list, 'p2'), p35: sum(list, 'p35'), undisclosed: sum(list, 'undisclosed'), official: sum(list, 'official') });
   const G = tot(groups), A = tot(rows), R = other('~ref'), N = other('~none');
   const fmt = v => n(v).toLocaleString('en-IN');
   const tr = (name, r, link, bold) => `<tr${link ? ` class="click" data-eg="${esc(link)}"` : ''}${bold ? ' style="border-top:2px solid #d1d5db;background:#f9fafb"' : ''}>
     <td>${bold ? '<b>' + esc(name) + '</b>' : esc(name)}</td><td class="num">${fmt(r.members)}</td><td class="num"><b>${fmt(r.voted)}</b></td>
-    <td class="num"><b>${fmt(r.p1)}</b></td><td class="num">${fmt(r.p2)}</td><td class="num">${fmt(r.p35)}</td><td class="num">${fmt(r.undisclosed)}</td>
+    <td class="num"><b>${fmt(r.p1)}</b></td><td class="num">${fmt(r.p2)}</td><td class="num">${fmt(r.p35)}</td><td class="num">${fmt(r.undisclosed)}</td><td class="num">${fmt(r.official)}</td>
     <td style="width:110px"><div class="bar"><i style="width:${pct(r.voted, r.members)}%"></i></div><div class="small muted">${pct(r.voted, r.members)}%</div></td></tr>`;
   return `<h2>E-voting outreach <span class="small muted">· e-voting groups, not reference lists</span></h2>
     <div class="kpis">
@@ -584,7 +589,7 @@ function evotingSection(d) {
       <div class="kpi"><b>${fmt(G.p2)}</b><span>2nd preference</span></div>
       <div class="kpi"><b>${fmt(G.undisclosed)}</b><span>Voted · not disclosed</span></div>
     </div>
-    ${groups.length ? `<div class="card scroll"><table class="t"><thead><tr><th>Group</th><th class="num">Members</th><th class="num">Voted</th><th class="num">1st pref</th><th class="num">2nd pref</th><th class="num">3rd–5th</th><th class="num">Not disclosed</th><th>Turnout</th></tr></thead>
+    ${groups.length ? `<div class="card scroll"><table class="t"><thead><tr><th>Group</th><th class="num">Members</th><th class="num">Voted</th><th class="num">1st pref</th><th class="num">2nd pref</th><th class="num">3rd–5th</th><th class="num">Not disclosed</th><th class="num">Official list · no pref</th><th>Turnout</th></tr></thead>
       <tbody>${groups.map(r => tr(r.grp, r, r.grp)).join('')}</tbody>
       <tfoot>${tr('Total · e-voting groups', G, '*', true)}</tfoot></table></div>` : ''}
     <p class="small muted" style="margin-top:-4px">Other e-voting members: ${fmt(R.members)} in reference lists (${fmt(R.voted)} voted, ${fmt(R.p1)} 1st pref) · ${fmt(N.members)} with no reference (${fmt(N.voted)} voted).

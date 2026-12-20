@@ -68,7 +68,7 @@ function canAccess(user, memberId) {
 }
 
 const MEMBER_SELECT = `
-  SELECT m.id, m.ref1, m.ref2, m.ref3, m.evoting_group, m.membership_no, m.category, m.member_no, m.in_practice, m.designation, m.name, m.email, m.mobile, m.city, m.state, m.pincode,
+  SELECT m.id, m.ref1, m.ref2, m.ref3, m.evoting_group, m.vote_source, m.membership_no, m.category, m.member_no, m.in_practice, m.designation, m.name, m.email, m.mobile, m.city, m.state, m.pincode,
     m.booth_id, ${pollDay('b')} AS poll_day, b.name AS booth_name, b.address AS booth_address, b.kind AS booth_kind, b.region AS booth_region,
     m.photo_url IS NOT NULL AND m.photo_url != '' AS has_photo,
     m.support_status, m.vote_status, m.voted_mode, m.voted_booth_id, vb.name AS voted_booth_name,
@@ -817,7 +817,8 @@ admin.get('/dashboard', (req, res) => {
       COUNT(*) AS members, SUM(m.vote_status = 'Voted') AS voted,
       SUM(m.vote_status = 'Voted' AND m.preference = 1) AS p1, SUM(m.vote_status = 'Voted' AND m.preference = 2) AS p2,
       SUM(m.vote_status = 'Voted' AND m.preference BETWEEN 3 AND 5) AS p35,
-      SUM(m.vote_status = 'Voted' AND COALESCE(m.preference, 0) = 0) AS undisclosed
+      SUM(m.vote_status = 'Voted' AND (m.preference = 0 OR (m.preference IS NULL AND COALESCE(m.vote_source, '') != 'official'))) AS undisclosed,
+      SUM(m.vote_status = 'Voted' AND m.preference IS NULL AND m.vote_source = 'official') AS official
     FROM members m LEFT JOIN booths b ON b.id = m.booth_id
     WHERE b.kind = 'evoting' OR COALESCE(m.evoting_group, '') != ''
     GROUP BY 1 ORDER BY 1 COLLATE NOCASE`).all();
@@ -826,7 +827,8 @@ admin.get('/dashboard', (req, res) => {
       COUNT(*) AS members, SUM(m.vote_status = 'Voted') AS voted,
       SUM(m.vote_status = 'Voted' AND m.preference = 1) AS p1, SUM(m.vote_status = 'Voted' AND m.preference = 2) AS p2,
       SUM(m.vote_status = 'Voted' AND m.preference BETWEEN 3 AND 5) AS p35,
-      SUM(m.vote_status = 'Voted' AND COALESCE(m.preference, 0) = 0) AS undisclosed
+      SUM(m.vote_status = 'Voted' AND (m.preference = 0 OR (m.preference IS NULL AND COALESCE(m.vote_source, '') != 'official'))) AS undisclosed,
+      SUM(m.vote_status = 'Voted' AND m.preference IS NULL AND m.vote_source = 'official') AS official
     FROM members m GROUP BY 1`).all();
   res.json({ headline, prefs, pollDays, booths, boothTeam, leaderboard, mismatches, recent, cities, evoting, favour, at: new Date().toISOString() });
 });

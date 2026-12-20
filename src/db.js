@@ -159,7 +159,7 @@ CREATE TABLE IF NOT EXISTS audit_log (
 // Member list extras: ACS/FCS, Member No., In Practice, Designation / Organisation / Address.
 {
   const cols = db.prepare('PRAGMA table_info(members)').all().map(c => c.name);
-  for (const c of ['category', 'member_no', 'in_practice', 'designation', 'ref1', 'ref2', 'ref3', 'evoting_group']) if (!cols.includes(c)) db.exec(`ALTER TABLE members ADD COLUMN ${c} TEXT`);
+  for (const c of ['category', 'member_no', 'in_practice', 'designation', 'ref1', 'ref2', 'ref3', 'evoting_group', 'vote_source']) if (!cols.includes(c)) db.exec(`ALTER TABLE members ADD COLUMN ${c} TEXT`);
 }
 // Support status "Wrong number": SQLite can't change a CHECK rule in place, so rebuild members once
 // (same columns and rows, indexes recreated) with the new value allowed.
