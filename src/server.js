@@ -821,7 +821,14 @@ admin.get('/dashboard', (req, res) => {
     FROM members m LEFT JOIN booths b ON b.id = m.booth_id
     WHERE b.kind = 'evoting' OR COALESCE(m.evoting_group, '') != ''
     GROUP BY 1 ORDER BY 1 COLLATE NOCASE`).all();
-  res.json({ headline, prefs, pollDays, booths, boothTeam, leaderboard, mismatches, recent, cities, evoting, at: new Date().toISOString() });
+  // Who voted for Suman: referenced voters, non-referenced (e-voting groups / everyone else).
+  const favour = db.prepare(`SELECT CASE WHEN ${HAS_REF} THEN 'ref' WHEN COALESCE(m.evoting_group, '') != '' THEN 'egroup' ELSE 'other' END AS k,
+      COUNT(*) AS members, SUM(m.vote_status = 'Voted') AS voted,
+      SUM(m.vote_status = 'Voted' AND m.preference = 1) AS p1, SUM(m.vote_status = 'Voted' AND m.preference = 2) AS p2,
+      SUM(m.vote_status = 'Voted' AND m.preference BETWEEN 3 AND 5) AS p35,
+      SUM(m.vote_status = 'Voted' AND COALESCE(m.preference, 0) = 0) AS undisclosed
+    FROM members m GROUP BY 1`).all();
+  res.json({ headline, prefs, pollDays, booths, boothTeam, leaderboard, mismatches, recent, cities, evoting, favour, at: new Date().toISOString() });
 });
 
 admin.get('/events', (req, res) => {

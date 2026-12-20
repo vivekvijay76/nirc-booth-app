@@ -534,6 +534,35 @@ function pageBar(key, total) {
   return { from, to, bar };
 }
 // City-wise totals of all voters on the list, with a filter and a Total row.
+// Votes for Suman: referenced vs non-referenced voters (non-referenced split into e-voting groups and the rest).
+function favourSection(d) {
+  const rows = d.favour || [];
+  if (!rows.length) return '';
+  const get = k => rows.find(r => r.k === k) || {};
+  const keys = ['members', 'voted', 'p1', 'p2', 'p35', 'undisclosed'];
+  const add = (...l) => Object.fromEntries(keys.map(k => [k, l.reduce((s, r) => s + n(r[k]), 0)]));
+  const R = get('ref'), E = get('egroup'), O = get('other'), NR = add(E, O), ALL = add(R, E, O);
+  const fmt = v => n(v).toLocaleString('en-IN');
+  const tr = (name, r, link, style = '') => `<tr${link ? ` class="click" data-fav="${esc(link)}"` : ''}${style}>
+    <td>${name}</td><td class="num">${fmt(r.members)}</td><td class="num">${fmt(r.voted)}</td>
+    <td class="num"><b>${fmt(r.p1)}</b></td><td class="num">${fmt(r.p2)}</td><td class="num">${fmt(r.p35)}</td><td class="num">${fmt(r.undisclosed)}</td>
+    <td class="num"><b>${pct(r.p1, r.voted)}%</b></td></tr>`;
+  const strong = ' style="border-top:2px solid #d1d5db;background:#f9fafb"';
+  return `<h2>Voters in favour of Suman <span class="small muted">· referenced and non-referenced</span></h2>
+    <div class="kpis">
+      <div class="kpi accent"><b>${fmt(ALL.p1)}</b><span>1st preference · all voters</span></div>
+      <div class="kpi"><b>${fmt(R.p1)}</b><span>1st pref · referenced</span></div>
+      <div class="kpi"><b>${fmt(NR.p1)}</b><span>1st pref · non-referenced</span></div>
+      <div class="kpi"><b>${fmt(ALL.p2)}</b><span>2nd preference · all voters</span></div>
+    </div>
+    <div class="card scroll"><table class="t"><thead><tr><th>Voters</th><th class="num">Members</th><th class="num">Voted</th><th class="num">1st pref</th><th class="num">2nd pref</th><th class="num">3rd–5th</th><th class="num">Not disclosed</th><th class="num">1st pref share</th></tr></thead>
+      <tbody>${tr('<b>Referenced</b>', R, 'referenced')}
+        ${tr('<b>Non-referenced</b>', NR, 'others', ' style="border-top:1px solid #e5e7eb"')}
+        ${tr('<span class="muted">&nbsp;&nbsp;· E-voting groups</span>', E, 'egroup')}
+        ${tr('<span class="muted">&nbsp;&nbsp;· Others</span>', O)}</tbody>
+      <tfoot>${tr('<b>All voters</b>', ALL, 'all', strong)}</tfoot></table></div>
+    <p class="small muted" style="margin-top:-4px">1st pref share = 1st preference votes out of those who voted.</p>`;
+}
 // E-voting outreach: groups of e-voting members (not reference lists), with what they voted.
 function evotingSection(d) {
   const rows = d.evoting || [];
@@ -676,6 +705,8 @@ async function renderDash() {
       <div class="card">${prefRows.map(([p, c]) => `<div class="row small" style="margin:4px 0"><span style="width:110px">${PREF_LABEL(p)}</span>
         <div class="bar grow ${p === 1 ? 'saffron' : ''}"><i style="width:${Math.round((c / prefMax) * 100)}%"></i></div><b style="width:44px;text-align:right">${c}</b></div>`).join('')}</div>
 
+      <div id="favour-sec">${favourSection(d)}</div>
+
       <div id="booths-sec">${boothsSection(d)}</div>
 
       <div id="evoting-sec">${evotingSection(d)}</div>
@@ -714,6 +745,9 @@ async function renderDash() {
       };
     };
     wireCities();
+    const favLink = { referenced: '#/admin/members?group=referenced&vote=voted', others: '#/admin/members?group=others&vote=voted',
+      egroup: '#/admin/members?egroup=*&vote=voted', all: '#/admin/members?group=&vote=voted' };
+    $$('#favour-sec tr[data-fav]').forEach(tr => { tr.onclick = () => { location.hash = favLink[tr.dataset.fav]; }; });
     $$('#evoting-sec tr[data-eg]').forEach(tr => { tr.onclick = () => { location.hash = '#/admin/members?egroup=' + encodeURIComponent(tr.dataset.eg); }; });
   };
   await draw();
